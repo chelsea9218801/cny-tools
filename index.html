@@ -286,6 +286,20 @@
   .toolbar { margin-top: 14px; display: flex; gap: 10px; align-items: center; }
   .hint { color: var(--text-muted); font-size: 12px; margin-top: 8px; line-height: 1.6; }
 
+  .master-panel { margin-bottom: 26px; border-color: #b9e3f3; }
+  .master-panel .hint a, .master-mini a { color: var(--primary-dark); font-weight: 600; }
+  .master-mini {
+    font-size: 12.5px; background: var(--primary-soft); border: 1px solid var(--border);
+    border-radius: 10px; padding: 8px 14px; margin-bottom: 16px; color: var(--text);
+  }
+  .master-mini.warn { background: var(--warn-bg); border-color: var(--warn-border); }
+  .m-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+  .m-tab {
+    border: 1px solid var(--border); background: #fff; color: var(--text);
+    padding: 9px 16px; border-radius: 999px; font-size: 13.5px; font-weight: 700; cursor: pointer;
+  }
+  .m-tab.active { background: var(--primary); border-color: var(--primary); color: #fff; }
+  [data-mtab-panel][hidden] { display: none !important; }
   .manual p { line-height: 1.8; margin: 0 0 10px; }
   .manual-toc { margin: 6px 0 0; padding-left: 22px; line-height: 2; }
   .manual-toc a, .manual a { color: var(--primary-dark); }
@@ -346,8 +360,21 @@
   <div id="view-top" class="view">
     <div class="hero">
       <h2>ようこそ</h2>
-      <p>使いたい機能を選んでください</p>
+      <p>最初に商品マスタを連携してから、使いたい機能を選んでください</p>
     </div>
+
+    <section class="panel master-panel">
+      <span class="eyebrow">商品マスタ連携（全機能共通）</span>
+      <h2>商品マスタ_データベース</h2>
+      <div class="master-status" id="masterStatus">マスタ未連携です。「クラウドから取得」を押してください。</div>
+      <div class="toolbar" style="margin-top:0;">
+        <button class="action" id="cloudFetchBtn">☁️ クラウドから取得 / 最新版に更新</button>
+        <label class="file-btn" for="masterFileInput">📂 CSVファイルを選択（手動）</label>
+        <input type="file" id="masterFileInput" accept=".csv" multiple>
+      </div>
+      <div class="hint">ここで取得したマスタを、すべての機能で使います。本部でマスタが更新されたら、もう一度「クラウドから取得 / 最新版に更新」を押してください。使い方は <a href="#" data-view="manual" data-mtab="master">マニュアル（マスタ連携）</a> を見てください。</div>
+    </section>
+
     <div class="card-grid">
       <button class="feature-card" data-view="price-list">
         <div class="card-icon">🏷️</div>
@@ -357,7 +384,7 @@
       <button class="feature-card" data-view="manual">
         <div class="card-icon">📘</div>
         <div class="card-title">使い方マニュアル</div>
-        <div class="card-desc">初めて使うときの設定から、売価リストの作り方・印刷、困ったときの対処まで画像付きで説明します。</div>
+        <div class="card-desc">マスタ連携のやり方と、各機能の使い方を画像付きで説明します。</div>
       </button>
       <div class="feature-card disabled">
         <span class="pill">準備中</span>
@@ -380,24 +407,14 @@
   </div>
 
   <div id="view-price-list" class="view" hidden>
-    <button class="back-btn no-print" data-view="top">← TOPに戻る</button>
-    <button class="back-btn no-print" data-view="manual" style="margin-left:18px;">📘 使い方を見る</button>
+    <button class="back-btn no-print" data-view="top">← ホームに戻る</button>
+    <button class="back-btn no-print" data-view="manual" data-mtab="price-list" style="margin-left:18px;">📘 使い方を見る</button>
 
-    <section class="panel no-print">
-      <span class="eyebrow">Step 1</span>
-      <h2>商品マスタの読み込み</h2>
-      <div class="master-status" id="masterStatus">マスタ未読み込みです。下のボタンから取得してください。</div>
-      <div class="toolbar" style="margin-top:0;">
-        <button class="action" id="cloudFetchBtn">☁️ クラウドから取得</button>
-        <label class="file-btn" for="masterFileInput">📂 CSVファイルを選択（手動）</label>
-        <input type="file" id="masterFileInput" accept=".csv" multiple>
-      </div>
-      <div class="hint">通常は「クラウドから取得」だけでOKです（会社のGoogleアカウントでログインしている必要があります）。うまく取得できない場合のみ、システムから出力したCSVを手動で選択してください。</div>
-    </section>
+    <div class="master-mini no-print" data-master-mini></div>
 
     <section class="panel">
       <div class="no-print">
-        <span class="eyebrow">Step 2</span>
+        <span class="eyebrow">店舗売価リスト</span>
         <h2>店舗売価リストを貼り付け</h2>
         <textarea id="pasteArea" placeholder="システムの店舗売価確認画面からコピーしたデータをここに貼り付けてください"></textarea>
         <div class="toolbar">
@@ -412,123 +429,151 @@
   </div>
 
   <div id="view-manual" class="view manual" hidden>
-    <button class="back-btn" data-view="top">← TOPに戻る</button>
+    <button class="back-btn" data-view="top">← ホームに戻る</button>
 
     <section class="panel">
       <span class="eyebrow">Manual</span>
       <h2>使い方マニュアル</h2>
-      <p>CHELSEA APPは、基幹システムから出した店舗売価リストに、商品マスタの <b>JAN・カラー名・サイズ名・税込価格</b> を付け足して、見やすい帳票として印刷・PDF出力するためのツールです。</p>
-      <ol class="manual-toc">
-        <li><a href="#m-first">はじめて使うとき（初回だけ）</a></li>
-        <li><a href="#m-daily">売価リストを作る（毎回の作業）</a></li>
-        <li><a href="#m-print">印刷・PDF保存</a></li>
-        <li><a href="#m-faq">困ったとき</a></li>
-      </ol>
-    </section>
-
-    <section class="panel" id="m-first">
-      <span class="eyebrow">Step 1</span>
-      <h2>はじめて使うとき（初回だけ）</h2>
-      <div class="m-step">
-        <div class="m-num">1</div>
-        <div class="m-body">
-          <p>Chromeで <b>https://tools.chelsea-ny.com/</b> を開きます。毎日使うので<b>ブックマーク</b>しておくと便利です。Chromeには<b>店舗のGoogleアカウント</b>でログインしておいてください。</p>
-          <p>TOP画面の <span class="m-mark">①「店舗売価リスト（JAN付き）」</span> をクリックします。</p>
-          <img src="manual/01-top.png" alt="TOP画面。店舗売価リストのカードを選ぶ" loading="lazy">
-        </div>
-      </div>
-      <div class="m-step">
-        <div class="m-num">2</div>
-        <div class="m-body">
-          <p><span class="m-mark">①「☁️ クラウドから取得」</span> をクリックします。</p>
-          <img src="manual/02-fetch.png" alt="クラウドから取得ボタン" loading="lazy">
-        </div>
-      </div>
-      <div class="m-step">
-        <div class="m-num">3</div>
-        <div class="m-body">
-          <p>Googleのログイン画面が開くので、<b>店舗のGoogleアカウント</b>を選び、「<b>続行</b>」（または「許可」）を押します。</p>
-          <p class="m-note">画面が開かないときは、アドレスバーの右端に出る「ポップアップがブロックされました」のアイコンから「常に許可」を選んで、もう一度押してください。</p>
-        </div>
-      </div>
-      <div class="m-step">
-        <div class="m-num">4</div>
-        <div class="m-body">
-          <p>「<b>商品マスタのファイルを選択してください</b>」という画面が出たら、表示されているファイルをクリックして「<b>選択</b>」を押します。</p>
-          <p class="m-note">これは<b>そのアカウントで初めて使うときだけ</b>です。2回目以降は出ません。</p>
-        </div>
-      </div>
-      <div class="m-step">
-        <div class="m-num">5</div>
-        <div class="m-body">
-          <p>枠の中が「<b>マスタ読み込み済み：〇〇件</b>」になれば準備完了です。マスタはこのパソコンのブラウザに保存されるので、毎回取得し直す必要はありません。</p>
-        </div>
+      <p>はじめに「マスタ連携」を一度行い、そのあと使いたい機能のマニュアルを見てください。</p>
+      <div class="m-tabs">
+        <button class="m-tab" data-mtab="master">① マスタ連携（全機能共通）</button>
+        <button class="m-tab" data-mtab="price-list">🏷️ 店舗売価リスト</button>
       </div>
     </section>
 
-    <section class="panel" id="m-daily">
-      <span class="eyebrow">Step 2</span>
-      <h2>売価リストを作る（毎回の作業）</h2>
-      <div class="m-step">
-        <div class="m-num">1</div>
-        <div class="m-body">
-          <p>基幹システムの<b>店舗売価確認画面</b>を開き、一覧を<b>見出しの行ごと</b>範囲選択してコピー（<kbd>Ctrl</kbd>+<kbd>C</kbd>）します。</p>
+    <!-- ============ マスタ連携 ============ -->
+    <div data-mtab-panel="master">
+      <section class="panel">
+        <span class="eyebrow">マスタ連携</span>
+        <h2>はじめて連携するとき（初回だけ）</h2>
+        <p>すべての機能は、本部が管理している商品マスタ「<b>商品マスタ_データベース</b>」（Googleスプレッドシート）を読み取って動きます。連携はホーム画面で行います。</p>
+        <div class="m-step">
+          <div class="m-num">1</div>
+          <div class="m-body">
+            <p>Chromeで <b>https://tools.chelsea-ny.com/</b> を開きます（<b>ブックマーク</b>推奨）。Chromeには<b>店舗のGoogleアカウント</b>でログインしておいてください。</p>
+            <p>ホーム画面の「商品マスタ連携」にある <span class="m-mark">①「☁️ クラウドから取得 / 最新版に更新」</span> を押します。</p>
+            <img src="manual/m01-home-fetch.png" alt="ホーム画面の商品マスタ連携" loading="lazy">
+          </div>
         </div>
-      </div>
-      <div class="m-step">
-        <div class="m-num">2</div>
-        <div class="m-body">
-          <p><span class="m-mark">① 入力欄</span>をクリックして貼り付け（<kbd>Ctrl</kbd>+<kbd>V</kbd>）、<span class="m-mark">②「変換して表示」</span>を押します。</p>
-          <img src="manual/03-paste.png" alt="入力欄に貼り付けて変換して表示を押す" loading="lazy">
+        <div class="m-step">
+          <div class="m-num">2</div>
+          <div class="m-body">
+            <p>Googleのログイン画面が開くので、<b>店舗のGoogleアカウント</b>を選び、「<b>続行</b>」（または「許可」）を押します。</p>
+            <p class="m-note">画面が開かないときは、アドレスバーの右端に出る「ポップアップがブロックされました」のアイコンから「常に許可」を選んで、もう一度押してください。</p>
+          </div>
         </div>
-      </div>
-      <div class="m-step">
-        <div class="m-num">3</div>
-        <div class="m-body">
-          <p>帳票が表示されます。見方は次の通りです。</p>
-          <img src="manual/04-result.png" alt="変換結果の帳票" loading="lazy">
-          <ul class="m-legend">
-            <li><span class="m-badge">1</span><b>JAN</b>：商品マスタから自動で付きます</li>
-            <li><span class="m-badge">2</span><b>カラー名・サイズ名</b>：コードではなく名前で表示します</li>
-            <li><span class="m-badge">3</span><b>税込</b>：売価 × 1.1（1円未満切り捨て）。現在売価・予約売価それぞれに付きます</li>
-            <li><span class="m-badge">4</span><b>黄色い行＝「未一致」</b>：マスタに見つからなかった商品です（下の「困ったとき」参照）</li>
-            <li><span class="m-badge">5</span><b>確認</b>：印刷したあと、作業済みの商品にペンでチェックする欄です</li>
-          </ul>
+        <div class="m-step">
+          <div class="m-num">3</div>
+          <div class="m-body">
+            <p>「<b>『商品マスタ_データベース』を選択してください</b>」という画面が出たら、<b>商品マスタ_データベース</b> をクリックして「<b>選択</b>」を押します。</p>
+            <p class="m-note">これは<b>そのアカウントで初めて連携するときだけ</b>です。2回目以降は出ません。違う名前のファイルは選ばないでください。</p>
+          </div>
         </div>
-      </div>
-    </section>
+        <div class="m-step">
+          <div class="m-num">4</div>
+          <div class="m-body">
+            <p>枠の中が <span class="m-mark">①「マスタ連携済み：〇〇件」</span> になれば完了です。マスタはこのパソコンのブラウザに保存されるので、ページを閉じても次回そのまま使えます。</p>
+            <img src="manual/m02-home-loaded.png" alt="マスタ連携済みの表示" loading="lazy">
+          </div>
+        </div>
+      </section>
 
-    <section class="panel" id="m-print">
-      <span class="eyebrow">Step 3</span>
-      <h2>印刷・PDF保存</h2>
-      <div class="m-step">
-        <div class="m-num">1</div>
-        <div class="m-body">
-          <p>「<b>🖨 印刷 / PDF出力</b>」を押すと、印刷の画面が開きます（帳票部分だけが <b>A4横</b> で印刷されます）。</p>
-          <ul>
-            <li>紙に印刷する：「送信先」で店舗のプリンターを選んで「印刷」</li>
-            <li>PDFで保存する：「送信先」で「<b>PDFに保存</b>」を選んで「保存」</li>
-          </ul>
+      <section class="panel">
+        <span class="eyebrow">マスタ連携</span>
+        <h2>マスタを最新版に更新する</h2>
+        <div class="m-step">
+          <div class="m-num">1</div>
+          <div class="m-body">
+            <p>本部で商品マスタが更新されたとき（新商品の登録など）は、ホーム画面で <span class="m-mark">②「☁️ クラウドから取得 / 最新版に更新」</span> をもう一度押してください（上の画像の②）。ログインとファイル選択は不要で、すぐ最新版に入れ替わります。</p>
+            <p class="m-note">迷ったら、作業を始める前に毎回押しておけば安心です。「最終更新」の日時で、いつの時点のマスタか確認できます。</p>
+          </div>
         </div>
-      </div>
-    </section>
+      </section>
 
-    <section class="panel" id="m-faq">
-      <span class="eyebrow">FAQ</span>
-      <h2>困ったとき</h2>
-      <dl class="m-faq">
-        <dt>「未一致」の行がある</dt>
-        <dd>マスタが古い可能性があります。「☁️ クラウドから取得」を押してマスタを最新にしてから、もう一度「変換して表示」を押してください。それでも未一致なら、新商品がまだマスタに登録されていません。本部に連絡してください。</dd>
-        <dt>「このアカウントにはマスタが共有されていません」と出る／ファイルの選択画面にファイルが出ない</dt>
-        <dd>ログインしたアカウントが違うか、そのアカウントにマスタが共有されていません。店舗のGoogleアカウントでログインしているか確認し、それでもだめなら本部に連絡してください。</dd>
-        <dt>「クラウドから取得」を押しても何も起きない</dt>
-        <dd>ポップアップがブロックされている可能性があります。アドレスバー右端のアイコンから許可するか、ページを再読み込み（<kbd>F5</kbd>）してもう一度押してください。</dd>
-        <dt>貼り付けても「データが見つかりませんでした」と出る</dt>
-        <dd>店舗売価確認画面の一覧を、見出しの行も含めてコピーしているか確認してください。</dd>
-        <dt>共用のパソコンで使うとき</dt>
-        <dd>マスタはそのパソコンのブラウザに保存されます。他の人と共用するパソコンでは、使い終わったらGoogleアカウントからログアウトしてください。</dd>
-      </dl>
-    </section>
+      <section class="panel">
+        <span class="eyebrow">FAQ</span>
+        <h2>マスタ連携で困ったとき</h2>
+        <dl class="m-faq">
+          <dt>「このアカウントにはマスタが共有されていません」と出る／選択画面に「商品マスタ_データベース」が出ない</dt>
+          <dd>ログインしたアカウントが違うか、そのアカウントにマスタが共有されていません。店舗のGoogleアカウントでログインしているか確認し、それでもだめなら本部に連絡してください。</dd>
+          <dt>「クラウドから取得」を押しても何も起きない</dt>
+          <dd>ポップアップがブロックされている可能性があります。アドレスバー右端のアイコンから許可するか、ページを再読み込み（<kbd>F5</kbd>）してもう一度押してください。</dd>
+          <dt>共用のパソコンで使うとき</dt>
+          <dd>マスタはそのパソコンのブラウザに保存されます。他の人と共用するパソコンでは、使い終わったらGoogleアカウントからログアウトしてください。</dd>
+        </dl>
+      </section>
+    </div>
+
+    <!-- ============ 店舗売価リスト ============ -->
+    <div data-mtab-panel="price-list" hidden>
+      <section class="panel">
+        <span class="eyebrow">店舗売価リスト</span>
+        <h2>売価リストを作る</h2>
+        <p>基幹システムの店舗売価リストに <b>JAN・カラー名・サイズ名・税込価格</b> を付けて、印刷用の帳票にします。先に <a href="#" data-view="manual" data-mtab="master">マスタ連携</a> を済ませておいてください。</p>
+        <div class="m-step">
+          <div class="m-num">1</div>
+          <div class="m-body">
+            <p>ホーム画面の <span class="m-mark">①「店舗売価リスト（JAN付き）」</span> をクリックします。</p>
+            <img src="manual/p01-card.png" alt="ホーム画面で店舗売価リストを選ぶ" loading="lazy">
+          </div>
+        </div>
+        <div class="m-step">
+          <div class="m-num">2</div>
+          <div class="m-body">
+            <p>基幹システムの<b>店舗売価確認画面</b>を開き、一覧を<b>見出しの行ごと</b>範囲選択してコピー（<kbd>Ctrl</kbd>+<kbd>C</kbd>）します。</p>
+          </div>
+        </div>
+        <div class="m-step">
+          <div class="m-num">3</div>
+          <div class="m-body">
+            <p><span class="m-mark">① 入力欄</span>をクリックして貼り付け（<kbd>Ctrl</kbd>+<kbd>V</kbd>）、<span class="m-mark">②「変換して表示」</span>を押します。上の行で、今使っている商品マスタの件数と更新日時を確認できます。</p>
+            <img src="manual/p02-paste.png" alt="入力欄に貼り付けて変換して表示を押す" loading="lazy">
+          </div>
+        </div>
+        <div class="m-step">
+          <div class="m-num">4</div>
+          <div class="m-body">
+            <p>帳票が表示されます。見方は次の通りです。</p>
+            <img src="manual/p03-result.png" alt="変換結果の帳票" loading="lazy">
+            <ul class="m-legend">
+              <li><span class="m-badge">1</span><b>JAN</b>：商品マスタから自動で付きます</li>
+              <li><span class="m-badge">2</span><b>カラー名・サイズ名</b>：コードではなく名前で表示します</li>
+              <li><span class="m-badge">3</span><b>税込</b>：売価 × 1.1（1円未満切り捨て）。現在売価・予約売価それぞれに付きます</li>
+              <li><span class="m-badge">4</span><b>黄色い行＝「未一致」</b>：マスタに見つからなかった商品です（下の「困ったとき」参照）</li>
+              <li><span class="m-badge">5</span><b>確認</b>：印刷したあと、作業済みの商品にペンでチェックする欄です</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel">
+        <span class="eyebrow">店舗売価リスト</span>
+        <h2>印刷・PDF保存</h2>
+        <div class="m-step">
+          <div class="m-num">1</div>
+          <div class="m-body">
+            <p>「<b>🖨 印刷 / PDF出力</b>」を押すと、印刷の画面が開きます（帳票部分だけが <b>A4横</b> で印刷されます）。</p>
+            <ul>
+              <li>紙に印刷する：「送信先」で店舗のプリンターを選んで「印刷」</li>
+              <li>PDFで保存する：「送信先」で「<b>PDFに保存</b>」を選んで「保存」</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel">
+        <span class="eyebrow">FAQ</span>
+        <h2>店舗売価リストで困ったとき</h2>
+        <dl class="m-faq">
+          <dt>「未一致」の行がある</dt>
+          <dd>マスタが古い可能性があります。ホーム画面で「クラウドから取得 / 最新版に更新」を押してから、もう一度「変換して表示」を押してください。それでも未一致なら、新商品がまだマスタに登録されていません。本部に連絡してください。</dd>
+          <dt>「商品マスタが未連携です」と出る</dt>
+          <dd>ホーム画面でマスタ連携を行ってください（「マスタ連携」のマニュアル参照）。</dd>
+          <dt>貼り付けても「データが見つかりませんでした」と出る</dt>
+          <dd>店舗売価確認画面の一覧を、見出しの行も含めてコピーしているか確認してください。</dd>
+        </dl>
+      </section>
+    </div>
   </div>
 </main>
 
@@ -654,13 +699,24 @@ function getMasterMeta() {
 function renderMasterStatus() {
   const meta = getMasterMeta();
   const el = document.getElementById('masterStatus');
+  const minis = document.querySelectorAll('[data-master-mini]');
   if (!meta) {
-    el.textContent = 'マスタ未読み込みです。下のボタンからCSVファイルを選択してください。';
+    el.textContent = 'マスタ未連携です。「クラウドから取得」を押してください。';
+    minis.forEach((m) => {
+      m.classList.add('warn');
+      m.innerHTML = '⚠ 商品マスタが未連携です。<a href="#" data-view="top">ホーム画面</a>で「クラウドから取得」を押してください。';
+    });
+    bindViewLinks();
     return;
   }
   const dt = new Date(meta.updatedAt);
   const dtStr = `${dt.getFullYear()}/${dt.getMonth() + 1}/${dt.getDate()} ${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
-  el.innerHTML = `マスタ読み込み済み： <b>${meta.count.toLocaleString()}件</b>　/　ブランド: ${meta.brands.join('、') || '(不明)'}　/　最終読み込み: ${dtStr}`;
+  el.innerHTML = `マスタ連携済み： <b>${meta.count.toLocaleString()}件</b>　/　ブランド: ${meta.brands.join('、') || '(不明)'}　/　最終更新: ${dtStr}`;
+  minis.forEach((m) => {
+    m.classList.remove('warn');
+    m.innerHTML = `商品マスタ：${meta.count.toLocaleString()}件（最終更新 ${dtStr}）　<a href="#" data-view="top">ホームで最新版に更新</a>`;
+  });
+  bindViewLinks();
 }
 
 document.getElementById('masterFileInput').addEventListener('change', async (e) => {
@@ -738,7 +794,7 @@ function pickMasterSpreadsheet() {
         .setAppId(GOOGLE_PROJECT_NUMBER)
         .setOAuthToken(googleAccessToken)
         .setDeveloperKey(GOOGLE_API_KEY)
-        .setTitle('商品マスタのファイルを選択してください')
+        .setTitle('「商品マスタ_データベース」を選択してください')
         .addView(view)
         .setCallback((data) => {
           if (data.action === google.picker.Action.PICKED) resolve();
@@ -756,7 +812,7 @@ async function fetchSheetMeta() {
   } catch (err) {
     if (err.status !== 403 && err.status !== 404) throw err;
     // まだこのアカウントにファイルへのアクセスが許可されていない → 初回のみピッカーで選んでもらう
-    document.getElementById('masterStatus').textContent = '初回のみ：表示された画面で商品マスタのファイルを選んでください';
+    document.getElementById('masterStatus').textContent = '初回のみ：表示された画面で「商品マスタ_データベース」を選んでください';
     await pickMasterSpreadsheet();
     try {
       return await sheetsApiFetch('?fields=sheets.properties.title');
@@ -922,13 +978,23 @@ document.getElementById('convertBtn').addEventListener('click', convertAndRender
 document.getElementById('printBtn').addEventListener('click', () => window.print());
 
 /* ============ View routing (TOP <-> feature screens) ============ */
-function showView(name) {
+function showView(name, mtab) {
   document.querySelectorAll('.view').forEach(v => { v.hidden = (v.id !== 'view-' + name); });
+  if (name === 'manual') showManualTab(mtab || 'master');
   window.scrollTo(0, 0);
 }
-document.querySelectorAll('[data-view]').forEach(el => {
-  el.addEventListener('click', () => showView(el.dataset.view));
-});
+function showManualTab(tab) {
+  document.querySelectorAll('[data-mtab-panel]').forEach(p => { p.hidden = p.dataset.mtabPanel !== tab; });
+  document.querySelectorAll('.m-tab').forEach(b => b.classList.toggle('active', b.dataset.mtab === tab));
+}
+function bindViewLinks() {
+  document.querySelectorAll('[data-view]:not([data-bound])').forEach(el => {
+    el.dataset.bound = '1';
+    el.addEventListener('click', (e) => { e.preventDefault(); showView(el.dataset.view, el.dataset.mtab); });
+  });
+}
+document.querySelectorAll('.m-tab').forEach(b => b.addEventListener('click', () => showManualTab(b.dataset.mtab)));
+bindViewLinks();
 
 renderMasterStatus();
 </script>
