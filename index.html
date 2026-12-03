@@ -286,6 +286,35 @@
   .toolbar { margin-top: 14px; display: flex; gap: 10px; align-items: center; }
   .hint { color: var(--text-muted); font-size: 12px; margin-top: 8px; line-height: 1.6; }
 
+  .manual p { line-height: 1.8; margin: 0 0 10px; }
+  .manual-toc { margin: 6px 0 0; padding-left: 22px; line-height: 2; }
+  .manual-toc a, .manual a { color: var(--primary-dark); }
+  .m-step { display: flex; gap: 14px; padding: 16px 0; border-top: 1px dashed var(--border); }
+  .m-step:first-of-type { border-top: none; }
+  .m-num {
+    flex-shrink: 0; width: 30px; height: 30px; border-radius: 50%;
+    background: var(--primary); color: #fff; font-weight: 800;
+    display: flex; align-items: center; justify-content: center; font-size: 14px;
+  }
+  .m-body { flex: 1; min-width: 0; }
+  .m-body img {
+    display: block; max-width: 100%; height: auto; margin: 8px 0 4px;
+    border: 1px solid var(--border); border-radius: var(--radius-md);
+    box-shadow: var(--shadow-md);
+  }
+  .m-mark { color: #d32f2f; font-weight: 700; }
+  .m-note { font-size: 12.5px; color: var(--text-muted); background: var(--primary-soft); padding: 8px 12px; border-radius: 8px; }
+  .m-legend { list-style: none; padding: 0; margin: 10px 0 0; }
+  .m-legend li { display: flex; align-items: center; gap: 10px; padding: 5px 0; font-size: 13.5px; }
+  .m-badge {
+    flex-shrink: 0; width: 22px; height: 22px; border-radius: 50%;
+    background: #d32f2f; color: #fff; font-size: 12px; font-weight: 800;
+    display: inline-flex; align-items: center; justify-content: center;
+  }
+  .m-faq dt { font-weight: 700; margin-top: 16px; }
+  .m-faq dd { margin: 6px 0 0; line-height: 1.8; font-size: 13.5px; color: var(--text); }
+  kbd { border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; font-size: 12px; background: #fff; }
+
   @media print {
     body { background: #fff; }
     header, .back-btn, .no-print { display: none !important; }
@@ -325,6 +354,11 @@
         <div class="card-title">店舗売価リスト（JAN付き）</div>
         <div class="card-desc">売価データにJAN・カラー名・税込価格を追加して、印刷用のきれいな帳票に変換します。</div>
       </button>
+      <button class="feature-card" data-view="manual">
+        <div class="card-icon">📘</div>
+        <div class="card-title">使い方マニュアル</div>
+        <div class="card-desc">初めて使うときの設定から、売価リストの作り方・印刷、困ったときの対処まで画像付きで説明します。</div>
+      </button>
       <div class="feature-card disabled">
         <span class="pill">準備中</span>
         <div class="card-icon">🔖</div>
@@ -347,6 +381,7 @@
 
   <div id="view-price-list" class="view" hidden>
     <button class="back-btn no-print" data-view="top">← TOPに戻る</button>
+    <button class="back-btn no-print" data-view="manual" style="margin-left:18px;">📘 使い方を見る</button>
 
     <section class="panel no-print">
       <span class="eyebrow">Step 1</span>
@@ -373,6 +408,126 @@
       </div>
 
       <div id="resultWrap"></div>
+    </section>
+  </div>
+
+  <div id="view-manual" class="view manual" hidden>
+    <button class="back-btn" data-view="top">← TOPに戻る</button>
+
+    <section class="panel">
+      <span class="eyebrow">Manual</span>
+      <h2>使い方マニュアル</h2>
+      <p>CHELSEA APPは、基幹システムから出した店舗売価リストに、商品マスタの <b>JAN・カラー名・サイズ名・税込価格</b> を付け足して、見やすい帳票として印刷・PDF出力するためのツールです。</p>
+      <ol class="manual-toc">
+        <li><a href="#m-first">はじめて使うとき（初回だけ）</a></li>
+        <li><a href="#m-daily">売価リストを作る（毎回の作業）</a></li>
+        <li><a href="#m-print">印刷・PDF保存</a></li>
+        <li><a href="#m-faq">困ったとき</a></li>
+      </ol>
+    </section>
+
+    <section class="panel" id="m-first">
+      <span class="eyebrow">Step 1</span>
+      <h2>はじめて使うとき（初回だけ）</h2>
+      <div class="m-step">
+        <div class="m-num">1</div>
+        <div class="m-body">
+          <p>Chromeで <b>https://tools.chelsea-ny.com/</b> を開きます。毎日使うので<b>ブックマーク</b>しておくと便利です。Chromeには<b>店舗のGoogleアカウント</b>でログインしておいてください。</p>
+          <p>TOP画面の <span class="m-mark">①「店舗売価リスト（JAN付き）」</span> をクリックします。</p>
+          <img src="manual/01-top.png" alt="TOP画面。店舗売価リストのカードを選ぶ" loading="lazy">
+        </div>
+      </div>
+      <div class="m-step">
+        <div class="m-num">2</div>
+        <div class="m-body">
+          <p><span class="m-mark">①「☁️ クラウドから取得」</span> をクリックします。</p>
+          <img src="manual/02-fetch.png" alt="クラウドから取得ボタン" loading="lazy">
+        </div>
+      </div>
+      <div class="m-step">
+        <div class="m-num">3</div>
+        <div class="m-body">
+          <p>Googleのログイン画面が開くので、<b>店舗のGoogleアカウント</b>を選び、「<b>続行</b>」（または「許可」）を押します。</p>
+          <p class="m-note">画面が開かないときは、アドレスバーの右端に出る「ポップアップがブロックされました」のアイコンから「常に許可」を選んで、もう一度押してください。</p>
+        </div>
+      </div>
+      <div class="m-step">
+        <div class="m-num">4</div>
+        <div class="m-body">
+          <p>「<b>商品マスタのファイルを選択してください</b>」という画面が出たら、表示されているファイルをクリックして「<b>選択</b>」を押します。</p>
+          <p class="m-note">これは<b>そのアカウントで初めて使うときだけ</b>です。2回目以降は出ません。</p>
+        </div>
+      </div>
+      <div class="m-step">
+        <div class="m-num">5</div>
+        <div class="m-body">
+          <p>枠の中が「<b>マスタ読み込み済み：〇〇件</b>」になれば準備完了です。マスタはこのパソコンのブラウザに保存されるので、毎回取得し直す必要はありません。</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel" id="m-daily">
+      <span class="eyebrow">Step 2</span>
+      <h2>売価リストを作る（毎回の作業）</h2>
+      <div class="m-step">
+        <div class="m-num">1</div>
+        <div class="m-body">
+          <p>基幹システムの<b>店舗売価確認画面</b>を開き、一覧を<b>見出しの行ごと</b>範囲選択してコピー（<kbd>Ctrl</kbd>+<kbd>C</kbd>）します。</p>
+        </div>
+      </div>
+      <div class="m-step">
+        <div class="m-num">2</div>
+        <div class="m-body">
+          <p><span class="m-mark">① 入力欄</span>をクリックして貼り付け（<kbd>Ctrl</kbd>+<kbd>V</kbd>）、<span class="m-mark">②「変換して表示」</span>を押します。</p>
+          <img src="manual/03-paste.png" alt="入力欄に貼り付けて変換して表示を押す" loading="lazy">
+        </div>
+      </div>
+      <div class="m-step">
+        <div class="m-num">3</div>
+        <div class="m-body">
+          <p>帳票が表示されます。見方は次の通りです。</p>
+          <img src="manual/04-result.png" alt="変換結果の帳票" loading="lazy">
+          <ul class="m-legend">
+            <li><span class="m-badge">1</span><b>JAN</b>：商品マスタから自動で付きます</li>
+            <li><span class="m-badge">2</span><b>カラー名・サイズ名</b>：コードではなく名前で表示します</li>
+            <li><span class="m-badge">3</span><b>税込</b>：売価 × 1.1（1円未満切り捨て）。現在売価・予約売価それぞれに付きます</li>
+            <li><span class="m-badge">4</span><b>黄色い行＝「未一致」</b>：マスタに見つからなかった商品です（下の「困ったとき」参照）</li>
+            <li><span class="m-badge">5</span><b>確認</b>：印刷したあと、作業済みの商品にペンでチェックする欄です</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel" id="m-print">
+      <span class="eyebrow">Step 3</span>
+      <h2>印刷・PDF保存</h2>
+      <div class="m-step">
+        <div class="m-num">1</div>
+        <div class="m-body">
+          <p>「<b>🖨 印刷 / PDF出力</b>」を押すと、印刷の画面が開きます（帳票部分だけが <b>A4横</b> で印刷されます）。</p>
+          <ul>
+            <li>紙に印刷する：「送信先」で店舗のプリンターを選んで「印刷」</li>
+            <li>PDFで保存する：「送信先」で「<b>PDFに保存</b>」を選んで「保存」</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel" id="m-faq">
+      <span class="eyebrow">FAQ</span>
+      <h2>困ったとき</h2>
+      <dl class="m-faq">
+        <dt>「未一致」の行がある</dt>
+        <dd>マスタが古い可能性があります。「☁️ クラウドから取得」を押してマスタを最新にしてから、もう一度「変換して表示」を押してください。それでも未一致なら、新商品がまだマスタに登録されていません。本部に連絡してください。</dd>
+        <dt>「このアカウントにはマスタが共有されていません」と出る／ファイルの選択画面にファイルが出ない</dt>
+        <dd>ログインしたアカウントが違うか、そのアカウントにマスタが共有されていません。店舗のGoogleアカウントでログインしているか確認し、それでもだめなら本部に連絡してください。</dd>
+        <dt>「クラウドから取得」を押しても何も起きない</dt>
+        <dd>ポップアップがブロックされている可能性があります。アドレスバー右端のアイコンから許可するか、ページを再読み込み（<kbd>F5</kbd>）してもう一度押してください。</dd>
+        <dt>貼り付けても「データが見つかりませんでした」と出る</dt>
+        <dd>店舗売価確認画面の一覧を、見出しの行も含めてコピーしているか確認してください。</dd>
+        <dt>共用のパソコンで使うとき</dt>
+        <dd>マスタはそのパソコンのブラウザに保存されます。他の人と共用するパソコンでは、使い終わったらGoogleアカウントからログアウトしてください。</dd>
+      </dl>
     </section>
   </div>
 </main>
