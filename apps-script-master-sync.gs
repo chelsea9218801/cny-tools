@@ -27,6 +27,7 @@ const TIME_BUDGET_MS = 4.5 * 60 * 1000; // 1回の実行で使ってよい時間
 
 const PROP_CYCLE_FILES = 'cycleFileList'; // 今回のサイクルで処理すべきファイル名一覧
 const PROP_PROCESSED = 'processedFiles';  // 処理済みファイル名一覧
+const PROP_SYNCED_PREFIX = 'synced_';     // + ファイル名：そのCSVを最後に取り込んだ時点の更新日時
 
 /**
  * メイン処理。手動実行、またはトリガーで定期実行する。
@@ -42,10 +43,23 @@ function refreshMaster() {
   let processed = JSON.parse(props.getProperty(PROP_PROCESSED) || '[]');
 
   if (!cycleFiles) {
-    // 新しいサイクルの開始：対象ファイルの一覧をここで確定させる
+    // 新しいサイクルの開始：前回取り込んだ後に更新されたCSVだけを対象にする
+    // （毎回全ブランドを書き直すと、トリガーの1日の実行時間上限をすぐ超えるため）
     cycleFiles = [];
+    const allNames = [];
     const files = folder.getFilesByType(MimeType.CSV);
-    while (files.hasNext()) cycleFiles.push(files.next().getName());
+    while (files.hasNext()) {
+      const f = files.next();
+      allNames.push(f.getName());
+      const synced = Number(props.getProperty(PROP_SYNCED_PREFIX + f.getName()) || 0);
+      if (f.getLastUpdated().getTime() > synced) cycleFiles.push(f.getName());
+    }
+    removeOrphanSheets(ss, allNames);
+
+    if (cycleFiles.length === 0) {
+      Logger.log('更新されたCSVはありません');
+      return;
+    }
     processed = [];
     props.setProperty(PROP_CYCLE_FILES, JSON.stringify(cycleFiles));
     props.setProperty(PROP_PROCESSED, JSON.stringify(processed));
@@ -71,27 +85,43 @@ function refreshMaster() {
       continue;
     }
     const file = it.next();
+    const updatedAt = file.getLastUpdated().getTime();
 
     withRetry(() => processFile(ss, file), 3, 2000);
 
+    props.setProperty(PROP_SYNCED_PREFIX + fileName, String(updatedAt));
     processed.push(fileName);
     props.setProperty(PROP_PROCESSED, JSON.stringify(processed));
     Logger.log(fileName + ' 完了');
   }
 
-  // 全ファイル処理完了：フォルダから無くなったブランドの古いシートを掃除
-  const currentNames = cycleFiles.map(sheetNameFor);
-  ss.getSheets().forEach(sheet => {
-    const name = sheet.getName();
-    if (name.startsWith('master_') && currentNames.indexOf(name) === -1) {
-      ss.deleteSheet(sheet);
-    }
-  });
-
   props.deleteProperty(PROP_CYCLE_FILES);
   props.deleteProperty(PROP_PROCESSED);
   props.setProperty('lastRefresh', new Date().toISOString());
   Logger.log('全ブランド更新完了');
+}
+
+/** フォルダから無くなったブランドの古いシートを削除する */
+function removeOrphanSheets(ss, csvNames) {
+  const keep = csvNames.map(sheetNameFor);
+  ss.getSheets().forEach(sheet => {
+    const name = sheet.getName();
+    if (name.startsWith('master_') && !name.endsWith('_tmp') && keep.indexOf(name) === -1) {
+      ss.deleteSheet(sheet);
+    }
+  });
+}
+
+/**
+ * 最初に1回だけ手動で実行する：refreshMaster を10分おきに自動実行するトリガーを設定する。
+ * 何回実行しても、トリガーは1つだけになる。
+ */
+function installTrigger() {
+  ScriptApp.getProjectTriggers()
+    .filter(t => t.getHandlerFunction() === 'refreshMaster')
+    .forEach(t => ScriptApp.deleteTrigger(t));
+  ScriptApp.newTrigger('refreshMaster').timeBased().everyMinutes(10).create();
+  Logger.log('refreshMaster を10分おきに実行するトリガーを設定しました');
 }
 
 function sheetNameFor(fileName) {
@@ -114,7 +144,7 @@ function processFile(ss, file) {
   writeInChunks(tempSheet, [HEADER].concat(rows));
 
   // 書き込みが完全に終わってから本番シートと入れ替える
-  // （読み取り側 = doGet が中途半端な状態を見ないようにするため）
+  // （アプリ側が中途半端な状態を読まないようにするため）
   const oldSheet = ss.getSheetByName(finalName);
   if (oldSheet) ss.deleteSheet(oldSheet);
   tempSheet.setName(finalName);
