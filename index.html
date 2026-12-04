@@ -57,6 +57,39 @@
     flex-shrink: 0;
   }
   .logo-mark svg { width: 20px; height: 20px; }
+  button.logo-mark { border: none; padding: 0; cursor: pointer; transition: background .15s ease, transform .15s ease; }
+  button.logo-mark:hover, button.logo-mark[aria-expanded="true"] { background: rgba(255,255,255,.3); }
+  button.logo-mark:active { transform: scale(.95); }
+  .app-menu {
+    position: absolute; top: 68px; left: 20px; z-index: 50;
+    min-width: 280px; background: #fff; color: var(--text);
+    border: 1px solid var(--border); border-radius: 14px; padding: 8px;
+    box-shadow: 0 18px 40px -12px rgba(2,132,199,.35);
+  }
+  .app-menu[hidden] { display: none; }
+  .menu-item {
+    display: flex; align-items: center; gap: 10px;
+    padding: 9px 12px; border-radius: 9px;
+    font-size: 13.5px; font-weight: 600; color: var(--text); text-decoration: none;
+  }
+  a.menu-item:hover { background: var(--primary-soft); color: var(--primary-dark); }
+  .menu-item.disabled { color: #a3a9b4; cursor: default; }
+  .mi-icon { width: 22px; text-align: center; }
+  .mi-pill { margin-left: auto; font-size: 10px; font-weight: 700; background: #f1f1f7; color: #9a9db2; padding: 2px 8px; border-radius: 999px; }
+  .menu-sep { height: 1px; background: var(--border); margin: 6px 4px; }
+  .role-tag { display: inline-block; font-size: 10px; font-weight: 700; color: var(--primary-dark); background: var(--primary-soft); padding: 1px 7px; border-radius: 999px; vertical-align: 2px; }
+
+  /* 変換結果：入力枠より広い枠を画面中央に */
+  .result-panel {
+    width: min(1680px, calc(100vw - 64px));
+    margin-left: calc((100% - min(1680px, calc(100vw - 64px))) / 2);
+  }
+  .result-panel[hidden] { display: none; }
+  .result-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; padding-bottom: 14px; border-bottom: 1px solid var(--border); }
+  .result-head button.action { margin-top: 0; }
+  .result-title { font-size: 16px; font-weight: 700; font-family: "Plus Jakarta Sans", "Inter", sans-serif; }
+  .result-count { font-size: 12.5px; font-weight: 600; color: var(--text-muted); margin-left: 8px; }
+  #resultWrap { overflow-x: auto; }
   header .titles { display: flex; flex-direction: column; }
   header h1 {
     margin: 0; font-size: 17px; font-weight: 800;
@@ -334,6 +367,9 @@
     header, .back-btn, .no-print { display: none !important; }
     main { padding: 0; max-width: none; }
     section.panel { border: none; padding: 0; margin: 0; box-shadow: none; }
+    #view-price-list > section.panel:not(.result-panel) { display: none; }
+    .result-panel { width: auto; margin: 0; }
+    #resultWrap { overflow: visible; }
     table.result { font-size: 10px; }
     @page { size: A4 landscape; margin: 10mm; }
   }
@@ -342,14 +378,26 @@
 <body>
 
 <header>
-  <div class="logo-mark">
+  <button class="logo-mark" id="menuBtn" type="button" aria-haspopup="true" aria-expanded="false" title="メニュー">
     <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
       <rect x="3" y="3" width="7" height="7" rx="2" fill="#fff"/>
       <rect x="14" y="3" width="7" height="7" rx="2" fill="#fff" fill-opacity=".55"/>
       <rect x="3" y="14" width="7" height="7" rx="2" fill="#fff" fill-opacity=".55"/>
       <rect x="14" y="14" width="7" height="7" rx="2" fill="#fff"/>
     </svg>
-  </div>
+  </button>
+  <nav class="app-menu" id="appMenu" hidden>
+    <a href="#" class="menu-item" data-view="top"><span class="mi-icon">🏠</span>ホーム（商品マスタ連携）</a>
+    <div class="menu-sep"></div>
+    <a href="#" class="menu-item" data-view="price-list"><span class="mi-icon">🏷️</span>店舗売価リスト（JAN付き）</a>
+    <span class="menu-item disabled"><span class="mi-icon">🔖</span>タグCSV出力<span class="mi-pill">準備中</span></span>
+    <span class="menu-item disabled"><span class="mi-icon">📦</span>標準在庫管理<span class="mi-pill">準備中</span></span>
+    <span class="menu-item disabled"><span class="mi-icon">📊</span>エリア別売上昨対集計<span class="mi-pill">準備中</span></span>
+    <span class="menu-item disabled"><span class="mi-icon">📋</span>棚卸差数表変換<span class="mi-pill">準備中</span></span>
+    <span class="menu-item disabled"><span class="mi-icon">🔍</span>アクセ画像検索<span class="mi-pill">準備中</span></span>
+    <div class="menu-sep"></div>
+    <a href="#" class="menu-item" data-view="manual"><span class="mi-icon">📘</span>使い方マニュアル</a>
+  </nav>
   <div class="titles">
     <h1>CHELSEA APP</h1>
     <span class="sub">店舗業務ツール ー Store Operations Suite</span>
@@ -395,8 +443,26 @@
       <div class="feature-card disabled">
         <span class="pill">準備中</span>
         <div class="card-icon">📦</div>
-        <div class="card-title">標準在庫チェック</div>
-        <div class="card-desc">店舗×SKU別の標準在庫を分かりやすく集計します。</div>
+        <div class="card-title">標準在庫管理</div>
+        <div class="card-desc">標準在庫を分かりやすく集計し、変更依頼へそのまま申請できるようにデータを変換します。</div>
+      </div>
+      <div class="feature-card disabled">
+        <span class="pill">準備中</span>
+        <div class="card-icon">📊</div>
+        <div class="card-title">エリア別売上昨対集計 <span class="role-tag">SV権限以上</span></div>
+        <div class="card-desc">エリアごとの売上を昨年対比で集計します。</div>
+      </div>
+      <div class="feature-card disabled">
+        <span class="pill">準備中</span>
+        <div class="card-icon">📋</div>
+        <div class="card-title">棚卸差数表変換</div>
+        <div class="card-desc">棚卸の差数表に、追加項目を添付します。</div>
+      </div>
+      <div class="feature-card disabled">
+        <span class="pill">準備中</span>
+        <div class="card-icon">🔍</div>
+        <div class="card-title">アクセ画像検索</div>
+        <div class="card-desc">アクセサリーのJANや品番を入力すると、画像を検索することができます。</div>
       </div>
     </div>
     <div class="app-about" style="margin-top:40px;text-align:center;font-size:12px;color:var(--text-muted);line-height:1.8;">
@@ -419,11 +485,19 @@
         <textarea id="pasteArea" placeholder="SQGの店舗売価確認画面で、一覧の上で右クリック →「ヘッダ付きでコピー」したデータをここに貼り付けてください"></textarea>
         <div class="toolbar">
           <button class="action" id="convertBtn">変換して表示</button>
-          <button class="action secondary" id="printBtn">🖨 印刷 / PDF出力</button>
           <span id="convertInfo" class="hint"></span>
         </div>
       </div>
+    </section>
 
+    <section class="panel result-panel" id="resultPanel" hidden>
+      <div class="result-head no-print">
+        <div>
+          <span class="eyebrow">変換結果</span>
+          <div class="result-title">店舗売価リスト（JAN付き） <span id="resultCount" class="result-count"></span></div>
+        </div>
+        <button class="action secondary" id="printBtn">🖨 印刷 / PDF出力</button>
+      </div>
       <div id="resultWrap"></div>
     </section>
   </div>
@@ -541,7 +615,7 @@
         <div class="m-step">
           <div class="m-num">4</div>
           <div class="m-body">
-            <p>帳票が表示されます。見方は次の通りです。</p>
+            <p>入力欄の下に、横に広い「<b>変換結果</b>」の枠で帳票が表示されます。見方は次の通りです。</p>
             <img src="manual/p03-result.png" alt="変換結果の帳票" loading="lazy">
             <ul class="m-legend">
               <li><span class="m-badge">1</span><b>JAN</b>：商品マスタから自動で付きます</li>
@@ -560,7 +634,7 @@
         <div class="m-step">
           <div class="m-num">1</div>
           <div class="m-body">
-            <p>「<b>🖨 印刷 / PDF出力</b>」を押すと、印刷の画面が開きます（帳票部分だけが <b>A4横</b> で印刷されます）。</p>
+            <p>変換結果の枠の右上にある「<b>🖨 印刷 / PDF出力</b>」を押すと、印刷の画面が開きます（帳票部分だけが <b>A4横</b> で印刷されます）。</p>
             <ul>
               <li>紙に印刷する：「送信先」で店舗のプリンターを選んで「印刷」</li>
               <li>PDFで保存する：「送信先」で「<b>PDFに保存</b>」を選んで「保存」</li>
@@ -926,6 +1000,7 @@ async function convertAndRender() {
   if (parsed.length === 0) {
     info.textContent = 'データが見つかりませんでした。貼り付け内容を確認してください。';
     document.getElementById('resultWrap').innerHTML = '';
+    document.getElementById('resultPanel').hidden = true;
     return;
   }
 
@@ -942,7 +1017,11 @@ async function convertAndRender() {
   }
 
   info.textContent = `${enriched.length}件を変換しました（マスタ未一致: ${unmatched}件）`;
+  document.getElementById('resultCount').textContent = `${enriched.length}件` + (unmatched ? `・未一致 ${unmatched}件` : '');
   renderTable(enriched);
+  const panel = document.getElementById('resultPanel');
+  panel.hidden = false;
+  panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
 function taxIncluded(priceStr) {
@@ -1013,6 +1092,17 @@ function bindViewLinks() {
 }
 document.querySelectorAll('.m-tab').forEach(b => b.addEventListener('click', () => showManualTab(b.dataset.mtab)));
 bindViewLinks();
+
+/* ============ 左上アイコンのメニュー ============ */
+(function () {
+  const btn = document.getElementById('menuBtn');
+  const menu = document.getElementById('appMenu');
+  const setOpen = (open) => { menu.hidden = !open; btn.setAttribute('aria-expanded', String(open)); };
+  btn.addEventListener('click', (e) => { e.stopPropagation(); setOpen(menu.hidden); });
+  menu.addEventListener('click', (e) => { if (e.target.closest('a.menu-item')) setOpen(false); });
+  document.addEventListener('click', (e) => { if (!menu.hidden && !menu.contains(e.target)) setOpen(false); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') setOpen(false); });
+})();
 
 renderMasterStatus();
 </script>
