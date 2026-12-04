@@ -77,6 +77,23 @@
   .mi-icon { width: 22px; text-align: center; }
   .mi-pill { margin-left: auto; font-size: 10px; font-weight: 700; background: #f1f1f7; color: #9a9db2; padding: 2px 8px; border-radius: 999px; }
   .menu-sep { height: 1px; background: var(--border); margin: 6px 4px; }
+  .manual-banner {
+    display: flex; align-items: center; gap: 16px; width: 100%;
+    text-align: left; font-family: inherit; cursor: pointer;
+    background: linear-gradient(120deg, #ffffff, #f3fbfe);
+    border: 1px solid var(--border); border-radius: var(--radius-lg);
+    padding: 16px 22px; margin-bottom: 26px; box-shadow: var(--shadow-sm);
+    transition: transform .15s ease, box-shadow .15s ease, border-color .15s ease;
+  }
+  .manual-banner:hover { transform: translateY(-2px); box-shadow: var(--shadow-md); border-color: var(--primary); }
+  .manual-banner .card-icon {
+    width: 46px; height: 46px; border-radius: 12px; background: var(--primary-soft);
+    display: flex; align-items: center; justify-content: center; font-size: 22px; flex-shrink: 0;
+  }
+  .manual-banner .mb-text { display: flex; flex-direction: column; gap: 3px; flex: 1; }
+  .manual-banner .card-title { font-weight: 700; font-size: 15px; color: var(--text); }
+  .manual-banner .card-desc { font-size: 12.5px; color: var(--text-muted); }
+  .manual-banner .mb-arrow { font-size: 18px; font-weight: 700; color: var(--primary-dark); }
   .role-tag { display: inline-block; font-size: 10px; font-weight: 700; color: var(--primary-dark); background: var(--primary-soft); padding: 1px 7px; border-radius: 999px; vertical-align: 2px; }
 
   /* 変換結果：入力枠より広い枠を画面中央に */
@@ -423,16 +440,20 @@
       <div class="hint">ここで取得したマスタを、すべての機能で使います。本部でマスタが更新されたら、もう一度「クラウドから取得 / 最新版に更新」を押してください。使い方は <a href="#" data-view="manual" data-mtab="master">マニュアル（マスタ連携）</a> を見てください。</div>
     </section>
 
+    <button class="manual-banner" data-view="manual">
+      <span class="card-icon">📘</span>
+      <span class="mb-text">
+        <span class="card-title">使い方マニュアル</span>
+        <span class="card-desc">マスタ連携のやり方と、各機能の使い方を画像付きで説明します。</span>
+      </span>
+      <span class="mb-arrow">→</span>
+    </button>
+
     <div class="card-grid">
       <button class="feature-card" data-view="price-list">
         <div class="card-icon">🏷️</div>
         <div class="card-title">店舗売価リスト（JAN付き）</div>
         <div class="card-desc">売価データにJAN・カラー名・税込価格を追加して、印刷用のきれいな帳票に変換します。</div>
-      </button>
-      <button class="feature-card" data-view="manual">
-        <div class="card-icon">📘</div>
-        <div class="card-title">使い方マニュアル</div>
-        <div class="card-desc">マスタ連携のやり方と、各機能の使い方を画像付きで説明します。</div>
       </button>
       <div class="feature-card disabled">
         <span class="pill">準備中</span>
