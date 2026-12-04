@@ -527,7 +527,8 @@
         <div class="m-step">
           <div class="m-num">2</div>
           <div class="m-body">
-            <p>SQGの<b>店舗売価確認画面</b>を開き、一覧の上で<b>右クリック →「ヘッダ付きでコピー」</b>を選びます。</p>
+            <p>SQGの<b>店舗売価確認画面</b>で一覧を表示し、<span class="m-mark">① 一覧の左上の角</span>をクリックして全選択します（行が青くなります）。そのまま一覧の上で<b>右クリック →「ヘッダ付きでコピー」</b>を選びます。</p>
+            <img src="manual/p01b-sqg-copy.png" alt="SQGの店舗売価確認画面で左上の角をクリックして全選択" loading="lazy">
           </div>
         </div>
         <div class="m-step">
@@ -877,13 +878,16 @@ document.getElementById('cloudFetchBtn').addEventListener('click', async () => {
 function parsePriceListPaste(text) {
   const lines = text.split(/\r\n|\n|\r/);
   const rows = [];
+  // SQGの「ヘッダ付きでコピー」は先頭に No. 列が付くことがあるので、見出し行の「ブランド」の位置で列のずれを合わせる
+  let offset = 0;
   for (const line of lines) {
     if (!line.trim()) continue;
-    const cols = line.split('\t');
-    const first = (cols[0] || '').trim();
-    if (first === 'ブランド') continue;
-    if (first.startsWith('合計')) continue;
-    if (cols.length < 12) continue;
+    const raw = line.split('\t').map((c) => c.trim());
+    const brandIdx = raw.indexOf('ブランド');
+    if (brandIdx !== -1 && raw.indexOf('品番') !== -1) { offset = brandIdx; continue; }
+    if (raw.slice(0, 2).some((c) => c.startsWith('合計'))) continue;
+    const cols = raw.slice(offset);
+    if (cols.length < 12 || !cols[1] || cols[1] === '品番') continue;
     rows.push({
       brand: (cols[0] || '').trim(),
       itemNo: (cols[1] || '').trim(),
