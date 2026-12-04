@@ -124,6 +124,18 @@ function installTrigger() {
   Logger.log('refreshMaster を10分おきに実行するトリガーを設定しました');
 }
 
+/**
+ * 必要なときだけ手動で実行する：取り込み記録を消して、次の refreshMaster で全ブランドを取り込み直させる。
+ * （スクリプトの書き込み方法を変えたときなど、CSVが変わっていなくても作り直したい場合に使う）
+ */
+function resetSync() {
+  const props = PropertiesService.getScriptProperties();
+  Object.keys(props.getProperties())
+    .filter(k => k.indexOf(PROP_SYNCED_PREFIX) === 0 || k === PROP_CYCLE_FILES || k === PROP_PROCESSED)
+    .forEach(k => props.deleteProperty(k));
+  Logger.log('取り込み記録をリセットしました。次の refreshMaster で全ブランドを取り込み直します');
+}
+
 function sheetNameFor(fileName) {
   return 'master_' + fileName.replace(/\.csv$/i, '').slice(0, 50);
 }
@@ -156,7 +168,10 @@ function writeInChunks(sheet, rows) {
   for (let i = 0; i < rows.length; i += CHUNK_SIZE) {
     const chunk = rows.slice(i, i + CHUNK_SIZE);
     withRetry(() => {
-      sheet.getRange(i + 1, 1, chunk.length, HEADER.length).setValues(chunk);
+      // 書式を「書式なしテキスト」にしてから書き込む（"000" が数値の 0 に変わらないように）
+      const range = sheet.getRange(i + 1, 1, chunk.length, HEADER.length);
+      range.setNumberFormat('@');
+      range.setValues(chunk);
       SpreadsheetApp.flush();
     }, 3, 1500);
   }

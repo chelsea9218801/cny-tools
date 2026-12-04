@@ -597,8 +597,15 @@ const MASTER_COLS = [
   ['listPrice', 34], ['costPrice', 35],
 ];
 
+// スプレッドシートが "000" を数値の 0 に変えてしまうことがあるため、
+// 数字だけのコードは先頭の0を無視して照合する（"000" = "00" = "0"、"099" = "99"）
+function normCode(v) {
+  const s = String(v == null ? '' : v).trim();
+  return /^\d+$/.test(s) ? s.replace(/^0+(?=\d)/, '') : s;
+}
+
 function masterKey(itemNo, color, size) {
-  return `${(itemNo||'').trim()}|${(color||'').trim()}|${(size||'').trim()}`;
+  return `${normCode(itemNo)}|${normCode(color)}|${normCode(size)}`;
 }
 
 /* ============ CSV parsing (quoted, comma-separated) ============ */
