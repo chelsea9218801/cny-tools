@@ -68,6 +68,27 @@ select,input[type=text],input[type=number]{padding:7px 10px;border-radius:6px;bo
 .cloud-bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:12px 0 0;padding:10px 14px;border:1px solid #3a3a3a;border-radius:8px;background:#202020;font-size:13px}
 .cloud-bar .cloud-msg{flex:1;min-width:200px}
 .cloud-dirty{color:#ffb454;font-weight:600}
+.app.wide{max-width:1500px}
+.sp-summary{margin:12px 0 8px}
+.sp-toolbar{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;margin:10px 0;padding:10px 12px;background:#202020;border:1px solid #3a3a3a;border-radius:8px;position:sticky;top:0;z-index:3;font-size:13px}
+.sp-chips{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.sp-chip{padding:4px 10px;font-size:12px;border-radius:14px}
+.sp-chip.on{background:#6c5ce7;border-color:#6c5ce7;color:#fff}
+.sp-table{table-layout:fixed;width:100%;font-size:12.5px}
+.sp-table th{background:#2a2a2a;font-size:12px}
+.sp-table td{white-space:normal;vertical-align:middle;padding:5px 7px}
+.sp-table input[type=number]{width:100%;padding:6px 6px;font-size:15px;text-align:right}
+.sp-table input.sp-edited{border-color:#6c5ce7;box-shadow:0 0 0 1px #6c5ce7}
+.sp-table tr.sp-off-row{opacity:.45}
+.sp-table tbody tr:hover{background:#242424}
+.sp-brand{font-weight:600;font-size:12px}
+.sp-name{opacity:.8;font-size:12px;line-height:1.35}
+.sp-basis{opacity:.6;font-size:11px;line-height:1.3}
+.sp-num{text-align:right}
+.sp-memo{font-size:11px;opacity:.75;line-height:1.35}
+.sp-memo.sp-warn{color:#ff6b6b;opacity:1}
+.sp-tier{display:inline-block;font-size:11px;padding:1px 8px;border-radius:10px;margin:2px 0}
+.sp-tier-hot{background:#1a7a3c}.sp-tier-normal{background:#444}.sp-tier-slow{background:#7a5c00}.sp-tier-dead{background:#7a2a2a}
 </style>
 </head>
 <body>
@@ -1238,7 +1259,7 @@ const state = {
   topTab: "home", step: "paste",
   sales: { files: [], header: true, encoding: "sjis", error: "" },
   // セール価格提案: proposal=ZOZOの提案表, sales=販売数の集計元にするZOZO売上CSV
-  salePlan: { proposal: null, sales: [], overrides: {}, included: {}, error: "" },
+  salePlan: { proposal: null, sales: [], overrides: {}, included: {}, error: "", filterGroup: "all", filterTier: "all" },
   rawHeaders: [], rawRows: [], columnMapping: null, analysisResult: null,
   tagSubTab: "convert", tcResult: null,
   manualUnions: [], openAddPicker: null,
@@ -1304,6 +1325,8 @@ function render() {
   `;
   attachHandlers();
   if (state.topTab === "tagconvert" && state.tagSubTab === "master") tcBuildMasterUI();
+  app.classList.toggle("wide", state.topTab === "saleplan");
+  if (state.topTab === "saleplan") salePlanUpdateSummary(salePlanCompute());
 }
 
 function renderMain() {
@@ -2716,6 +2739,59 @@ function salePlanSaveSettingsFromUI() {
   saveJSON(SALE_SETTINGS_KEY, s);
 }
 
+const saleYen = (n) => Math.round(n).toLocaleString("ja-JP");
+// %OFFはプロパー価格に対する値（小数1桁まで）
+function saleOffOf(r) { return r.item.proper > 0 ? Math.round((1 - r.final / r.item.proper) * 1000) / 10 : 0; }
+function salePriceFromOff(proper, off) { return Math.floor(proper * (1 - off / 100) / 10) * 10; }
+function salePlanProfitHtml(r) {
+  return `<span ${r.profit < 0 ? 'style="color:#ff6b6b"' : ""}>¥${saleYen(r.profit)}</span><span class="hint">（${Math.round(r.rate * 100)}%）</span>`;
+}
+function salePlanMemoText(r) { return [...r.warns, r.plan.basis, ...r.plan.notes].join(" / "); }
+function salePlanRowHtml(r, i) {
+  const it = r.item;
+  return `
+    <tr id="sp-row-${i}" class="${r.included ? "" : "sp-off-row"}">
+      <td><input type="checkbox" class="sp-include" data-idx="${i}" ${r.included ? "checked" : ""}></td>
+      <td><div class="sp-brand">${escapeHtml(it.brandNo)}</div><div class="sp-name">${escapeHtml(it.name)}</div></td>
+      <td title="${escapeHtml(r.plan.basis)}"><div>${r.plan.group}</div><span class="sp-tier sp-tier-${r.plan.tier}">${SALE_TIER_LABELS[r.plan.tier]}</span></td>
+      <td class="sp-num">${it.stock}</td>
+      <td class="sp-num">¥${saleYen(it.proper)}<div class="sp-basis">上限 ¥${saleYen(it.entry)}</div></td>
+      <td><input type="number" class="sp-off ${r.overridden ? "sp-edited" : ""}" data-idx="${i}" value="${saleOffOf(r)}" step="1" min="0" max="95"></td>
+      <td><input type="number" class="sp-price ${r.overridden ? "sp-edited" : ""}" data-idx="${i}" value="${r.final}" step="10" min="0"></td>
+      <td class="sp-num sp-profit">${salePlanProfitHtml(r)}</td>
+      <td class="sp-memo ${r.warns.length ? "sp-warn" : ""}">${escapeHtml(salePlanMemoText(r))}</td>
+    </tr>`;
+}
+function salePlanUpdateSummary(results) {
+  const el = document.getElementById("sp-sum-count");
+  if (!el) return;
+  const inc = results.filter((r) => r.included);
+  const avgOff = inc.length ? inc.reduce((a, r) => a + saleOffOf(r), 0) / inc.length : 0;
+  el.textContent = `${inc.length}/${results.length}`;
+  document.getElementById("sp-sum-off").textContent = `${Math.round(avgOff)}%`;
+  document.getElementById("sp-sum-sales").textContent = `¥${saleYen(inc.reduce((a, r) => a + r.final * r.item.stock, 0))}`;
+  document.getElementById("sp-sum-profit").textContent = `¥${saleYen(inc.reduce((a, r) => a + r.profit * r.item.stock, 0))}`;
+}
+// 入力中の欄はそのままにして、同じ行の相手側（%OFF⇔価格）・利益・メモと合計だけを書き換える
+// （画面全体を描き直すと、入力中のカーソルが外れてしまうため）。
+function salePlanUpdateLive(idx) {
+  const results = salePlanCompute();
+  const r = results[idx];
+  const row = document.getElementById(`sp-row-${idx}`);
+  if (row && r) {
+    const priceIn = row.querySelector(".sp-price"), offIn = row.querySelector(".sp-off");
+    if (document.activeElement !== priceIn) priceIn.value = r.final;
+    if (document.activeElement !== offIn) offIn.value = saleOffOf(r);
+    [priceIn, offIn].forEach((x) => x.classList.toggle("sp-edited", r.overridden));
+    row.querySelector(".sp-profit").innerHTML = salePlanProfitHtml(r);
+    const memo = row.querySelector(".sp-memo");
+    memo.textContent = salePlanMemoText(r);
+    memo.classList.toggle("sp-warn", r.warns.length > 0);
+    row.classList.toggle("sp-off-row", !r.included);
+  }
+  salePlanUpdateSummary(results);
+}
+
 function renderSalePlanScreen() {
   const p = state.salePlan;
   const s = getSaleSettings();
@@ -2761,63 +2837,52 @@ function renderSalePlanScreen() {
 
   let tableHtml = "";
   if (results.length) {
-    const inc = results.filter((r) => r.included);
     const tierCount = {};
-    inc.forEach((r) => { tierCount[r.plan.tier] = (tierCount[r.plan.tier] || 0) + 1; });
-    const avgOff = inc.length ? inc.reduce((a, r) => a + (1 - r.final / r.item.proper), 0) / inc.length * 100 : 0;
-    const stockValue = inc.reduce((a, r) => a + r.final * r.item.stock, 0);
-    const stockProfit = inc.reduce((a, r) => a + r.profit * r.item.stock, 0);
+    results.filter((r) => r.included).forEach((r) => { tierCount[r.plan.tier] = (tierCount[r.plan.tier] || 0) + 1; });
     const first = p.proposal.items[0];
+    const chip = (kind, value, label, current) =>
+      `<button class="sp-chip ${current === value ? "on" : ""}" data-action="sp-filter" data-kind="${kind}" data-value="${value}">${label}</button>`;
+    const visible = results.map((r, i) => ({ r, i })).filter(({ r }) =>
+      (p.filterGroup === "all" || r.plan.group === p.filterGroup) && (p.filterTier === "all" || r.plan.tier === p.filterTier));
     tableHtml = `
-      <div class="summary-bar">
-        <div><span class="summary-label">エントリー対象</span><span class="summary-value">${inc.length}/${results.length}</span></div>
-        <div><span class="summary-label">平均オフ率（プロパー比）</span><span class="summary-value">${pct(avgOff)}</span></div>
-        <div><span class="summary-label">在庫を全部売った場合の売上</span><span class="summary-value">¥${yen(stockValue)}</span></div>
-        <div><span class="summary-label">同・利益（手数料後）</span><span class="summary-value">¥${yen(stockProfit)}</span></div>
+      <div class="summary-bar sp-summary">
+        <div><span class="summary-label">エントリー対象</span><span class="summary-value" id="sp-sum-count"></span></div>
+        <div><span class="summary-label">平均オフ率（プロパー比）</span><span class="summary-value" id="sp-sum-off"></span></div>
+        <div><span class="summary-label">在庫を全部売った場合の売上</span><span class="summary-value" id="sp-sum-sales"></span></div>
+        <div><span class="summary-label">同・利益（手数料後）</span><span class="summary-value" id="sp-sum-profit"></span></div>
       </div>
       <p class="hint">セール期間: ${escapeHtml(first.start)} 〜 ${escapeHtml(first.end)} ／ 判定内訳: ${Object.keys(SALE_TIER_LABELS).map((t) => `${SALE_TIER_LABELS[t]} ${tierCount[t] || 0}`).join("・")}</p>
-      <div class="actions">
-        <button class="primary" data-action="sp-download">エントリー用CSVをダウンロード（チェックした行）</button>
-        <button data-action="sp-reset-overrides">手入力した価格を提案値に戻す</button>
+      <div class="sp-toolbar">
+        <div class="sp-chips">区分 ${chip("group", "all", "すべて", p.filterGroup)}${SALE_GROUPS.map((g) => chip("group", g, g, p.filterGroup)).join("")}</div>
+        <div class="sp-chips">判定 ${chip("tier", "all", "すべて", p.filterTier)}${Object.keys(SALE_TIER_LABELS).map((t) => chip("tier", t, SALE_TIER_LABELS[t], p.filterTier)).join("")}</div>
+        <div class="sp-chips">
+          表示中の${visible.length}品番を <input type="number" id="sp-bulk-off" min="0" max="90" step="1" placeholder="例 30" style="width:70px">%OFF に
+          <button data-action="sp-bulk-apply">一括設定</button>
+          <button data-action="sp-bulk-reset">提案値に戻す</button>
+        </div>
+        <div class="sp-chips" style="margin-left:auto">
+          <button class="primary" data-action="sp-download">エントリー用CSVをダウンロード</button>
+        </div>
       </div>
-      <div class="table-scroll" style="max-height:640px">
-        <table>
-          <thead><tr>
-            <th>対象</th><th>ブランド品番</th><th>商品名</th><th>親/子商品タイプ</th><th>区分</th>
-            <th>プロパー</th><th>販売価格</th><th>エントリー上限</th><th>在庫</th><th>判定</th><th>根拠</th>
-            <th>提案価格</th><th>オフ率</th><th>推定原価</th><th>利益下限</th><th>利益（手数料後）</th><th>利益率</th><th>メモ</th>
-          </tr></thead>
-          <tbody>
-            ${results.map((r, i) => `
-              <tr ${r.included ? "" : 'style="opacity:.5"'}>
-                <td><input type="checkbox" class="sp-include" data-idx="${i}" ${r.included ? "checked" : ""}></td>
-                <td>${escapeHtml(r.item.brandNo)}</td>
-                <td style="white-space:normal;min-width:200px">${escapeHtml(r.item.name)}</td>
-                <td>${escapeHtml(r.item.parentType)} / ${escapeHtml(r.item.childType)}</td>
-                <td>${r.plan.group}</td>
-                <td>${yen(r.item.proper)}</td>
-                <td>${yen(r.item.price)}${r.item.priceType === "セール" ? "（セール中）" : ""}</td>
-                <td>${yen(r.item.entry)}</td>
-                <td>${r.item.stock}</td>
-                <td>${SALE_TIER_LABELS[r.plan.tier]}</td>
-                <td class="hint">${escapeHtml(r.plan.basis)}</td>
-                <td><input type="number" class="sp-price" data-idx="${i}" value="${r.final}" step="10" style="width:90px;${r.overridden ? "border-color:#6c5ce7" : ""}"></td>
-                <td>${pct((1 - r.final / r.item.proper) * 100)}</td>
-                <td>${yen(r.plan.cost)}</td>
-                <td>${Number.isFinite(r.plan.floor) ? yen(r.plan.floor) : "-"}</td>
-                <td ${r.profit < 0 ? 'style="color:#ff6b6b"' : ""}>${yen(r.profit)}</td>
-                <td>${pct(r.rate * 100)}</td>
-                <td class="hint" ${r.warns.length ? 'style="color:#ff6b6b;opacity:1"' : ""}>${escapeHtml([...r.warns, ...r.plan.notes].join(" / "))}</td>
-              </tr>`).join("")}
-          </tbody>
-        </table>
-      </div>`;
+      <table class="sp-table">
+        <colgroup>
+          <col style="width:32px"><col><col style="width:88px"><col style="width:44px"><col style="width:88px">
+          <col style="width:72px"><col style="width:90px"><col style="width:96px"><col style="width:22%">
+        </colgroup>
+        <thead><tr>
+          <th>対象</th><th>品番 / 商品名</th><th>区分・判定</th><th>在庫</th><th>プロパー / 上限</th>
+          <th>%OFF</th><th>セール価格</th><th>利益（率）</th><th>メモ</th>
+        </tr></thead>
+        <tbody>
+          ${visible.map(({ r, i }) => salePlanRowHtml(r, i)).join("") || `<tr><td colspan="9" class="hint">条件に合う商品がありません。</td></tr>`}
+        </tbody>
+      </table>`;
   }
 
   return `
     <div class="screen">
       <h2>セール価格提案</h2>
-      <p class="hint">ZOZOのセール提案表（CSV）を読み込むと、在庫・販売の動き・利益から商品ごとのセール価格を提案します。エントリー価格はZOZOが出す上限（この価格以下ならエントリー可）として扱います。提案価格は表の中で直接書き換えられ、書き換えた値で利益も再計算されます。</p>
+      <p class="hint">ZOZOのセール提案表（CSV）を読み込むと、在庫・販売の動き・利益から商品ごとのセール価格を提案します。エントリー価格はZOZOが出す上限（この価格以下ならエントリー可）として扱います。%OFFを入れると価格が、価格を入れると%OFFが変わり、利益と合計もその場で変わります（手で変えた欄は紫枠）。</p>
       <div class="actions">
         <label class="hint">セール提案表 <input type="file" id="sp-proposal-input" accept=".csv,text/csv"></label>
         ${p.proposal ? `<span class="hint">${escapeHtml(p.proposal.name)}（${p.proposal.items.length}品番）</span>` : ""}
@@ -3194,8 +3259,20 @@ function onClick(e) {
   } else if (action === "sp-save-settings") {
     salePlanSaveSettingsFromUI();
     render();
-  } else if (action === "sp-reset-overrides") {
-    state.salePlan.overrides = {};
+  } else if (action === "sp-filter") {
+    if (el.dataset.kind === "group") state.salePlan.filterGroup = el.dataset.value;
+    else state.salePlan.filterTier = el.dataset.value;
+    render();
+  } else if (action === "sp-bulk-apply" || action === "sp-bulk-reset") {
+    const p = state.salePlan;
+    const results = salePlanCompute();
+    const off = saleNum(document.getElementById("sp-bulk-off").value);
+    if (action === "sp-bulk-apply" && !document.getElementById("sp-bulk-off").value.trim()) { alert("%OFFを入力してください。"); return; }
+    results.forEach((r, i) => {
+      if ((p.filterGroup !== "all" && r.plan.group !== p.filterGroup) || (p.filterTier !== "all" && r.plan.tier !== p.filterTier)) return;
+      if (action === "sp-bulk-apply") p.overrides[i] = salePriceFromOff(r.item.proper, off);
+      else delete p.overrides[i];
+    });
     render();
   } else if (action === "sp-clear-sales") {
     state.salePlan.sales = [];
@@ -3302,6 +3379,20 @@ function onClick(e) {
   }
 }
 
+// セール価格提案：%OFF⇔価格を入力のたびに連動させる
+document.addEventListener("input", (e) => {
+  const t = e.target;
+  if (!t.classList || !(t.classList.contains("sp-off") || t.classList.contains("sp-price"))) return;
+  const idx = Number(t.dataset.idx);
+  const item = state.salePlan.proposal && state.salePlan.proposal.items[idx];
+  if (!item) return;
+  const v = t.value.trim();
+  if (v === "") delete state.salePlan.overrides[idx];
+  else if (t.classList.contains("sp-off")) state.salePlan.overrides[idx] = salePriceFromOff(item.proper, saleNum(v));
+  else state.salePlan.overrides[idx] = saleNum(v);
+  salePlanUpdateLive(idx);
+});
+
 document.addEventListener("change", (e) => {
   if (e.target.id === "sales-file-input") {
     salesAddFiles([...e.target.files]);
@@ -3310,16 +3401,9 @@ document.addEventListener("change", (e) => {
   if (e.target.id === "sp-proposal-input" && e.target.files[0]) { salePlanLoadProposal(e.target.files[0]); return; }
   if (e.target.id === "sp-sales-input") { salePlanAddSales([...e.target.files]); return; }
   if (e.target.classList && e.target.classList.contains("sp-include")) {
-    state.salePlan.included[Number(e.target.dataset.idx)] = e.target.checked;
-    render();
-    return;
-  }
-  if (e.target.classList && e.target.classList.contains("sp-price")) {
     const idx = Number(e.target.dataset.idx);
-    const v = e.target.value.trim();
-    if (v === "") delete state.salePlan.overrides[idx];
-    else state.salePlan.overrides[idx] = saleNum(v);
-    render();
+    state.salePlan.included[idx] = e.target.checked;
+    salePlanUpdateLive(idx);
     return;
   }
   if (e.target.id === "sales-header") { state.sales.header = e.target.checked; return; }
