@@ -377,6 +377,11 @@
   }
   .m-faq dt { font-weight: 700; margin-top: 16px; }
   .m-faq dd { margin: 6px 0 0; line-height: 1.8; font-size: 13.5px; color: var(--text); }
+  .m-faq dd p { margin: 6px 0; }
+  .m-faq dd img {
+    display: block; max-width: min(100%, 520px); height: auto; margin: 6px 0 12px;
+    border: 1px solid var(--border); border-radius: var(--radius-md); box-shadow: var(--shadow-md);
+  }
   kbd { border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; font-size: 12px; background: #fff; }
 
   @media print {
@@ -674,6 +679,15 @@
           <dd>ホーム画面でマスタ連携を行ってください（「マスタ連携」のマニュアル参照）。</dd>
           <dt>貼り付けても「データが見つかりませんでした」と出る</dt>
           <dd>SQGの店舗売価確認画面で、一覧の上で右クリック →「ヘッダ付きでコピー」でコピーしているか確認してください。</dd>
+          <dt>データがうまく表示されない（列がずれる・空欄になる・件数が足りない）</dt>
+          <dd>
+            <p>SQGのデータをコピーする際に、<b>一部の列が非表示になっている可能性が高い</b>です。次の手順で、すべての列が表示されているか確認してください。</p>
+            <p>① SQGの帳票の上で<b>右クリック</b> →「<b>列表示/非表示...</b>」をクリックします。</p>
+            <img src="manual/p04a-sqg-colmenu.png" alt="SQGの右クリックメニューの列表示/非表示" loading="lazy">
+            <p>② 出てきた項目<b>すべてにチェックが付いている</b>ことを確認します（チェックが外れている項目があればチェックを付けます）。</p>
+            <img src="manual/p04b-sqg-colcheck.png" alt="列表示/非表示ですべての項目にチェックが付いている状態" loading="lazy">
+            <p>③ もう一度、右クリック →「ヘッダ付きでコピー」でコピーして、貼り付け直してください。</p>
+          </dd>
         </dl>
       </section>
     </div>
