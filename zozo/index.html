@@ -1237,6 +1237,8 @@ async function tcGenerateMasterRegistrationForBatch(batchId) {
 const state = {
   topTab: "home", step: "paste",
   sales: { files: [], header: true, encoding: "sjis", error: "" },
+  // セール価格提案: proposal=ZOZOの提案表, sales=販売数の集計元にするZOZO売上CSV
+  salePlan: { proposal: null, sales: [], overrides: {}, included: {}, error: "" },
   rawHeaders: [], rawRows: [], columnMapping: null, analysisResult: null,
   tagSubTab: "convert", tcResult: null,
   manualUnions: [], openAddPicker: null,
@@ -1293,6 +1295,7 @@ function render() {
         <button data-action="tab" data-tab="history" class="${state.topTab === "history" ? "active" : ""}">変換履歴</button>
         <button data-action="tab" data-tab="tagconvert" class="${state.topTab === "tagconvert" ? "active" : ""}">タグ変換・納品書</button>
         <button data-action="tab" data-tab="sales" class="${state.topTab === "sales" ? "active" : ""}">ZOZO売上変換</button>
+        <button data-action="tab" data-tab="saleplan" class="${state.topTab === "saleplan" ? "active" : ""}">セール価格提案</button>
         <button data-action="tab" data-tab="settings" class="${state.topTab === "settings" ? "active" : ""}">設定</button>
       </nav>
     </header>
@@ -1306,6 +1309,7 @@ function render() {
 function renderMain() {
   if (state.topTab === "home") return renderHomeScreen();
   if (state.topTab === "sales") return renderSalesScreen();
+  if (state.topTab === "saleplan") return renderSalePlanScreen();
   if (state.topTab === "registered") return renderRegisteredScreen();
   if (state.topTab === "history") return renderHistoryScreen();
   if (state.topTab === "settings") return renderSettingsScreen();
@@ -2042,11 +2046,13 @@ function buildBackupObject() {
     registeredBanbans: getRegisteredBanbans(), masterOutputHistory: tcGetMasterOutputHistory(),
     confirmationBatches: getConfirmationBatches(),
     colorMaster: master.color, sizeMaster: master.size,
+    saleSettings: loadJSON(SALE_SETTINGS_KEY, null),
     exportedAt: new Date().toISOString(),
   };
 }
 function applyBackupObject(data) {
   if (data.settings) setSettings(data.settings);
+  if (data.saleSettings) saveJSON(SALE_SETTINGS_KEY, data.saleSettings);
   if (data.mapping) setMapping(data.mapping);
   if (data.history) setHistory(data.history);
   if (data.registeredBanbans) setRegisteredBanbans(data.registeredBanbans);
@@ -2295,6 +2301,7 @@ function renderHomeScreen() {
     ["history", "🕘", "変換履歴", "確定した内容の履歴確認、振替の修正、マスタ登録データの発行を行います。"],
     ["tagconvert", "🏷️", "タグ変換・納品書", "タグデータをZOZO品番・SKUに変換し、納品書を発行します。"],
     ["sales", "💴", "ZOZO売上変換", "ZOZOの売上CSVを、自社システム取り込み用のCSVに変換します（複数日付をまとめて変換可）。"],
+    ["saleplan", "🏷", "セール価格提案", "ZOZOのセール提案表から、在庫・販売数・利益を見てセール価格を提案し、エントリー用CSVを出力します。"],
     ["settings", "⚙️", "設定", "しきい値・バックアップ・復元などの設定です。"],
   ];
   return `
@@ -2501,6 +2508,327 @@ function renderSalesScreen() {
         </div>
         ${result.rows.length > 30 ? `<p class="hint">先頭30行を表示しています（ダウンロードには全${result.rows.length}行が含まれます）。</p>` : ""}
       `}
+    </div>
+  `;
+}
+
+/* ================= セール価格提案 =================
+   ZOZOのセール提案表（※エントリー価格はZOZO側が出す上限＝この価格以下ならエントリー可）を読み込み、
+   在庫（販売可能数）と販売の動き、利益（推定原価・ZOZO手数料）から商品ごとのセール価格を提案する。
+   ・推定原価 = プロパー価格 ×（1 − 区分の粗利率）
+   ・利益（手数料後）= セール価格 ×（1 − 手数料率）− 推定原価
+   ・利益下限 = 推定原価 ÷（1 − 手数料率 − 最低利益率）… これより下げない
+   ・値引率 = 動きの判定（売れ筋/通常/動き鈍い/滞留）の基本値 ± 在庫量の補正 ＋ 服飾の上乗せ
+   ・販売の動きは、ZOZO売上CSVを読み込めば「在庫が何日分あるか」で、無ければ最終注文日で判定する。 */
+const SALE_SETTINGS_KEY = "zozo_sale_settings";
+const SALE_GROUPS = ["帽子", "バッグ", "服飾小物", "雑貨"];
+const SALE_TIER_LABELS = { hot: "売れ筋", normal: "通常", slow: "動き鈍い", dead: "滞留" };
+const DEFAULT_SALE_SETTINGS = {
+  fee: 35, minProfit: 5, fashionExtra: 10,
+  groups: {
+    "帽子": { margin: 65, fashion: true },
+    "バッグ": { margin: 69, fashion: true },
+    "服飾小物": { margin: 60, fashion: true },
+    "雑貨": { margin: 50, fashion: false },
+  },
+  tiers: { hot: 10, normal: 20, slow: 30, dead: 40 },
+  bigStock: 20, bigStockExtra: 5, smallStock: 2, smallStockLess: 5,
+  // 親商品タイプ → 区分（ここに無いものは雑貨扱い）
+  categoryMap: {
+    "帽子": "帽子", "バッグ": "バッグ",
+    "財布/小物": "服飾小物", "ヘアアクセサリー": "服飾小物", "アクセサリー": "服飾小物",
+    "シューズ": "服飾小物", "ルームウェア": "服飾小物",
+  },
+};
+function getSaleSettings() {
+  const s = loadJSON(SALE_SETTINGS_KEY, {});
+  const groups = {};
+  for (const g of SALE_GROUPS) groups[g] = { ...DEFAULT_SALE_SETTINGS.groups[g], ...((s.groups || {})[g] || {}) };
+  return {
+    ...DEFAULT_SALE_SETTINGS, ...s, groups,
+    tiers: { ...DEFAULT_SALE_SETTINGS.tiers, ...(s.tiers || {}) },
+    categoryMap: { ...DEFAULT_SALE_SETTINGS.categoryMap, ...(s.categoryMap || {}) },
+  };
+}
+function saleNum(v) { const n = Number(String(v ?? "").replace(/[,%\s]/g, "")); return Number.isFinite(n) ? n : 0; }
+
+function saleParseProposal(name, text) {
+  const rows = salesParseCsv(text);
+  if (rows.length < 2) throw new Error(`${name}: データがありません`);
+  const header = rows[0].map((h) => h.trim());
+  const col = (n) => header.indexOf(n);
+  const need = ["※ブランド品番", "※エントリー価格（税抜）", "プロパー価格（税抜）", "販売価格（税抜）", "販売可能数", "親商品タイプ"];
+  const missing = need.filter((n) => col(n) < 0);
+  if (missing.length) throw new Error(`${name}: 必要な列が見つかりません（${missing.join("、")}）。ZOZOのセール提案表か確認してください`);
+  const items = rows.slice(1).map((r) => ({
+    raw: r,
+    brandNo: (r[col("※ブランド品番")] || "").trim(),
+    entry: saleNum(r[col("※エントリー価格（税抜）")]),
+    name: r[col("商品名")] || "",
+    parentType: (r[col("親商品タイプ")] || "").trim(),
+    childType: (r[col("子商品タイプ")] || "").trim(),
+    proper: saleNum(r[col("プロパー価格（税抜）")]),
+    price: saleNum(r[col("販売価格（税抜）")]),
+    priceType: r[col("価格タイプ")] || "",
+    maxOff: r[col("過去最大オフ率（税込）")] || "",
+    lastOrder: (r[col("最終注文日")] || "").trim(),
+    minPrice: saleNum(r[col("最低価格（税抜）")]),
+    stock: saleNum(r[col("販売可能数")]) + (col("販売可能数(取寄せ在庫)") >= 0 ? saleNum(r[col("販売可能数(取寄せ在庫)")]) : 0),
+    start: r[col("※セール開始日時")] || "",
+    end: r[col("※セール終了日時")] || "",
+  }));
+  return { name, header, items };
+}
+// ZOZO売上CSVから、ブランド品番ごとの販売数を集計する
+function saleParseSalesFile(name, text) {
+  const rows = salesParseCsv(text);
+  const header = (rows[0] || []).map((h) => h.trim());
+  const bi = header.indexOf("ブランド品番"), qi = header.indexOf("注文数"), di = header.indexOf("注文日");
+  if (bi < 0 || qi < 0 || di < 0) throw new Error(`${name}: ZOZO売上CSVの形式ではありません（ブランド品番・注文数・注文日の列が必要です）`);
+  const qty = {};
+  const dates = [];
+  for (const r of rows.slice(1)) {
+    const b = (r[bi] || "").trim();
+    qty[b] = (qty[b] || 0) + saleNum(r[qi]);
+    if (r[di]) dates.push(r[di].trim());
+  }
+  return { name, qty, dates };
+}
+function saleYmdToDate(s) {
+  const m = /^(\d{4})\/?(\d{1,2})\/?(\d{1,2})/.exec(String(s).replace(/-/g, "/"));
+  return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : null;
+}
+function saleSalesSummary(salesFiles) {
+  if (salesFiles.length === 0) return null;
+  const qty = {};
+  const dates = [];
+  for (const f of salesFiles) {
+    for (const [b, q] of Object.entries(f.qty)) qty[b] = (qty[b] || 0) + q;
+    dates.push(...f.dates);
+  }
+  const ds = dates.map(saleYmdToDate).filter(Boolean).sort((a, b) => a - b);
+  const days = ds.length ? Math.round((ds[ds.length - 1] - ds[0]) / 86400000) + 1 : 1;
+  return { qty, days, from: ds[0], to: ds[ds.length - 1] };
+}
+
+function salePlanItem(item, s, summary) {
+  const group = s.categoryMap[item.parentType] || "雑貨";
+  const g = s.groups[group];
+  const cost = item.proper * (1 - g.margin / 100);
+  const keep = 1 - (s.fee + s.minProfit) / 100;
+  const floor = keep > 0 ? Math.ceil(cost / keep / 10) * 10 : Infinity;
+  const notes = [];
+
+  let tier, basis;
+  if (summary) {
+    const sold = summary.qty[item.brandNo] || 0;
+    const perDay = sold / summary.days;
+    const cover = perDay > 0 ? item.stock / perDay : Infinity;
+    basis = `販売${sold}点/${summary.days}日・在庫${item.stock}${Number.isFinite(cover) ? `（約${Math.round(cover)}日分）` : "（期間中販売なし）"}`;
+    tier = cover <= 30 ? "hot" : cover <= 90 ? "normal" : cover <= 180 ? "slow" : "dead";
+  } else {
+    const d = saleYmdToDate(item.lastOrder);
+    const ago = d ? Math.floor((Date.now() - d.getTime()) / 86400000) : null;
+    basis = ago === null ? `注文履歴なし・在庫${item.stock}` : `最終注文${ago}日前・在庫${item.stock}`;
+    tier = ago === null ? "dead" : ago <= 7 ? "hot" : ago <= 30 ? "normal" : ago <= 90 ? "slow" : "dead";
+  }
+
+  let off = s.tiers[tier];
+  if (item.stock >= s.bigStock) { off += s.bigStockExtra; notes.push(`在庫多め+${s.bigStockExtra}%`); }
+  else if (item.stock <= s.smallStock) { off -= s.smallStockLess; notes.push(`在庫少なめ-${s.smallStockLess}%`); }
+  if (g.fashion && s.fashionExtra) { off += s.fashionExtra; notes.push(`服飾+${s.fashionExtra}%`); }
+
+  let price = Math.floor(item.proper * (1 - off / 100) / 10) * 10;
+  if (price > item.entry) price = item.entry;
+  let unprofitable = false;
+  if (price < floor) {
+    if (floor > item.entry) { price = item.entry; unprofitable = true; notes.push("エントリー価格でも利益下限を下回る"); }
+    else { price = floor; notes.push("利益下限で止め"); }
+  }
+  if (item.minPrice > 0 && price < item.minPrice) { price = item.minPrice; notes.push("ZOZO最低価格で止め"); }
+  return { group, cost, floor, tier, basis, price, notes, unprofitable };
+}
+function salePlanCompute() {
+  const p = state.salePlan;
+  if (!p.proposal) return [];
+  const s = getSaleSettings();
+  const summary = saleSalesSummary(p.sales);
+  return p.proposal.items.map((item, i) => {
+    const plan = salePlanItem(item, s, summary);
+    const ov = p.overrides[i];
+    const final = ov !== undefined ? ov : plan.price;
+    const profit = final * (1 - s.fee / 100) - plan.cost;
+    const defaultIncluded = item.stock > 0 && !plan.unprofitable;
+    const included = p.included[i] !== undefined ? p.included[i] : defaultIncluded;
+    const warns = [];
+    if (final > item.entry) warns.push("エントリー価格を超えています");
+    if (final < plan.floor) warns.push("利益下限を下回っています");
+    if (item.stock <= 0) warns.push("在庫なし");
+    return { item, plan, final, profit, rate: final > 0 ? profit / final : 0, included, overridden: ov !== undefined, warns };
+  });
+}
+function salePlanCsv(results) {
+  const { header } = state.salePlan.proposal;
+  const entryIdx = header.indexOf("※エントリー価格（税抜）");
+  const quoteIdx = new Set([header.indexOf("※ブランド品番"), header.indexOf("商品名")]);
+  const field = (v, i) => (quoteIdx.has(i) || /[",\r\n]/.test(v) ? `"${String(v).replace(/"/g, '""')}"` : v);
+  const lines = [header.map((h, i) => field(h, -1)).join(",")];
+  results.filter((r) => r.included).forEach((r) => {
+    const cells = header.map((_, i) => (i === entryIdx ? String(r.final) : (r.item.raw[i] ?? "")));
+    lines.push(cells.map(field).join(","));
+  });
+  return lines.join("\r\n") + "\r\n";
+}
+
+async function salePlanLoadProposal(file) {
+  try {
+    state.salePlan.proposal = saleParseProposal(file.name, salesDecodeBytes(await file.arrayBuffer()));
+    state.salePlan.overrides = {};
+    state.salePlan.included = {};
+    state.salePlan.error = "";
+  } catch (err) {
+    state.salePlan.error = err.message;
+  }
+  render();
+}
+async function salePlanAddSales(fileList) {
+  const errors = [];
+  for (const file of fileList) {
+    if (state.salePlan.sales.some((f) => f.name === file.name)) continue;
+    try { state.salePlan.sales.push(saleParseSalesFile(file.name, salesDecodeBytes(await file.arrayBuffer()))); }
+    catch (err) { errors.push(err.message); }
+  }
+  state.salePlan.error = errors.join("\n");
+  render();
+}
+function salePlanSaveSettingsFromUI() {
+  const s = getSaleSettings();
+  const num = (id) => saleNum(document.getElementById(id).value);
+  s.fee = num("sp-fee"); s.minProfit = num("sp-minprofit"); s.fashionExtra = num("sp-fashion");
+  for (const t of Object.keys(s.tiers)) s.tiers[t] = num(`sp-tier-${t}`);
+  s.bigStock = num("sp-bigstock"); s.bigStockExtra = num("sp-bigstock-extra");
+  s.smallStock = num("sp-smallstock"); s.smallStockLess = num("sp-smallstock-less");
+  SALE_GROUPS.forEach((g, gi) => {
+    s.groups[g].margin = num(`sp-margin-${gi}`);
+    s.groups[g].fashion = document.getElementById(`sp-fashionflag-${gi}`).checked;
+  });
+  document.querySelectorAll(".sp-catmap").forEach((sel) => { s.categoryMap[sel.dataset.type] = sel.value; });
+  saveJSON(SALE_SETTINGS_KEY, s);
+}
+
+function renderSalePlanScreen() {
+  const p = state.salePlan;
+  const s = getSaleSettings();
+  const results = salePlanCompute();
+  const summary = saleSalesSummary(p.sales);
+  const yen = (n) => Math.round(n).toLocaleString("ja-JP");
+  const pct = (n) => `${Math.round(n)}%`;
+
+  const fmtYmd = (d) => (d ? `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}` : "");
+  const salesHtml = p.sales.length === 0
+    ? `<span class="hint">未読み込み（最終注文日で判定します）</span>`
+    : `<span class="hint">${p.sales.map((f) => escapeHtml(f.name)).join("、")}（${fmtYmd(summary.from)}〜${fmtYmd(summary.to)}・${summary.days}日分）</span>
+       <button data-action="sp-clear-sales">売上データをクリア</button>`;
+
+  const types = p.proposal ? [...new Set(p.proposal.items.map((it) => it.parentType))] : [];
+  const settingsHtml = `
+    <details class="add-picker" ${p.proposal ? "" : "open"}>
+      <summary style="cursor:pointer">提案ルールの設定（粗利率・手数料・値引きの目安）</summary>
+      <div class="actions">
+        <label class="hint">ZOZO手数料 <input type="number" id="sp-fee" value="${s.fee}" style="width:70px">%</label>
+        <label class="hint">最低利益率（手数料後・売価に対して） <input type="number" id="sp-minprofit" value="${s.minProfit}" style="width:70px">%</label>
+        <label class="hint">服飾の上乗せ値引き <input type="number" id="sp-fashion" value="${s.fashionExtra}" style="width:70px">%</label>
+      </div>
+      <table style="width:auto"><thead><tr><th>区分</th><th>粗利率</th><th>服飾扱い</th></tr></thead><tbody>
+        ${SALE_GROUPS.map((g, gi) => `<tr><td>${g}</td>
+          <td><input type="number" id="sp-margin-${gi}" value="${s.groups[g].margin}" style="width:70px">%</td>
+          <td><input type="checkbox" id="sp-fashionflag-${gi}" ${s.groups[g].fashion ? "checked" : ""}></td></tr>`).join("")}
+      </tbody></table>
+      <div class="actions">
+        ${Object.keys(SALE_TIER_LABELS).map((t) => `<label class="hint">${SALE_TIER_LABELS[t]} <input type="number" id="sp-tier-${t}" value="${s.tiers[t]}" style="width:60px">%引き</label>`).join("")}
+      </div>
+      <div class="actions">
+        <label class="hint">在庫 <input type="number" id="sp-bigstock" value="${s.bigStock}" style="width:60px">点以上は +<input type="number" id="sp-bigstock-extra" value="${s.bigStockExtra}" style="width:50px">%</label>
+        <label class="hint">在庫 <input type="number" id="sp-smallstock" value="${s.smallStock}" style="width:60px">点以下は −<input type="number" id="sp-smallstock-less" value="${s.smallStockLess}" style="width:50px">%</label>
+      </div>
+      <p class="hint">動きの判定：売上CSVがある場合は「在庫が何日分あるか」（30日以内=売れ筋 / 90日以内=通常 / 180日以内=動き鈍い / それ以上・販売なし=滞留）。無い場合は最終注文日（7日以内/30日以内/90日以内/それ以上・注文なし）。</p>
+      ${types.length ? `<table style="width:auto"><thead><tr><th>親商品タイプ</th><th>区分</th></tr></thead><tbody>
+        ${types.map((t) => `<tr><td>${escapeHtml(t)}</td><td><select class="sp-catmap" data-type="${escapeHtml(t)}">
+          ${SALE_GROUPS.map((g) => `<option ${((s.categoryMap[t] || "雑貨") === g) ? "selected" : ""}>${g}</option>`).join("")}</select></td></tr>`).join("")}
+      </tbody></table>` : ""}
+      <div class="actions"><button class="primary" data-action="sp-save-settings">設定を保存して再計算</button></div>
+    </details>`;
+
+  let tableHtml = "";
+  if (results.length) {
+    const inc = results.filter((r) => r.included);
+    const tierCount = {};
+    inc.forEach((r) => { tierCount[r.plan.tier] = (tierCount[r.plan.tier] || 0) + 1; });
+    const avgOff = inc.length ? inc.reduce((a, r) => a + (1 - r.final / r.item.proper), 0) / inc.length * 100 : 0;
+    const stockValue = inc.reduce((a, r) => a + r.final * r.item.stock, 0);
+    const stockProfit = inc.reduce((a, r) => a + r.profit * r.item.stock, 0);
+    const first = p.proposal.items[0];
+    tableHtml = `
+      <div class="summary-bar">
+        <div><span class="summary-label">エントリー対象</span><span class="summary-value">${inc.length}/${results.length}</span></div>
+        <div><span class="summary-label">平均オフ率（プロパー比）</span><span class="summary-value">${pct(avgOff)}</span></div>
+        <div><span class="summary-label">在庫を全部売った場合の売上</span><span class="summary-value">¥${yen(stockValue)}</span></div>
+        <div><span class="summary-label">同・利益（手数料後）</span><span class="summary-value">¥${yen(stockProfit)}</span></div>
+      </div>
+      <p class="hint">セール期間: ${escapeHtml(first.start)} 〜 ${escapeHtml(first.end)} ／ 判定内訳: ${Object.keys(SALE_TIER_LABELS).map((t) => `${SALE_TIER_LABELS[t]} ${tierCount[t] || 0}`).join("・")}</p>
+      <div class="actions">
+        <button class="primary" data-action="sp-download">エントリー用CSVをダウンロード（チェックした行）</button>
+        <button data-action="sp-reset-overrides">手入力した価格を提案値に戻す</button>
+      </div>
+      <div class="table-scroll" style="max-height:640px">
+        <table>
+          <thead><tr>
+            <th>対象</th><th>ブランド品番</th><th>商品名</th><th>親/子商品タイプ</th><th>区分</th>
+            <th>プロパー</th><th>販売価格</th><th>エントリー上限</th><th>在庫</th><th>判定</th><th>根拠</th>
+            <th>提案価格</th><th>オフ率</th><th>推定原価</th><th>利益下限</th><th>利益（手数料後）</th><th>利益率</th><th>メモ</th>
+          </tr></thead>
+          <tbody>
+            ${results.map((r, i) => `
+              <tr ${r.included ? "" : 'style="opacity:.5"'}>
+                <td><input type="checkbox" class="sp-include" data-idx="${i}" ${r.included ? "checked" : ""}></td>
+                <td>${escapeHtml(r.item.brandNo)}</td>
+                <td style="white-space:normal;min-width:200px">${escapeHtml(r.item.name)}</td>
+                <td>${escapeHtml(r.item.parentType)} / ${escapeHtml(r.item.childType)}</td>
+                <td>${r.plan.group}</td>
+                <td>${yen(r.item.proper)}</td>
+                <td>${yen(r.item.price)}${r.item.priceType === "セール" ? "（セール中）" : ""}</td>
+                <td>${yen(r.item.entry)}</td>
+                <td>${r.item.stock}</td>
+                <td>${SALE_TIER_LABELS[r.plan.tier]}</td>
+                <td class="hint">${escapeHtml(r.plan.basis)}</td>
+                <td><input type="number" class="sp-price" data-idx="${i}" value="${r.final}" step="10" style="width:90px;${r.overridden ? "border-color:#6c5ce7" : ""}"></td>
+                <td>${pct((1 - r.final / r.item.proper) * 100)}</td>
+                <td>${yen(r.plan.cost)}</td>
+                <td>${Number.isFinite(r.plan.floor) ? yen(r.plan.floor) : "-"}</td>
+                <td ${r.profit < 0 ? 'style="color:#ff6b6b"' : ""}>${yen(r.profit)}</td>
+                <td>${pct(r.rate * 100)}</td>
+                <td class="hint" ${r.warns.length ? 'style="color:#ff6b6b;opacity:1"' : ""}>${escapeHtml([...r.warns, ...r.plan.notes].join(" / "))}</td>
+              </tr>`).join("")}
+          </tbody>
+        </table>
+      </div>`;
+  }
+
+  return `
+    <div class="screen">
+      <h2>セール価格提案</h2>
+      <p class="hint">ZOZOのセール提案表（CSV）を読み込むと、在庫・販売の動き・利益から商品ごとのセール価格を提案します。エントリー価格はZOZOが出す上限（この価格以下ならエントリー可）として扱います。提案価格は表の中で直接書き換えられ、書き換えた値で利益も再計算されます。</p>
+      <div class="actions">
+        <label class="hint">セール提案表 <input type="file" id="sp-proposal-input" accept=".csv,text/csv"></label>
+        ${p.proposal ? `<span class="hint">${escapeHtml(p.proposal.name)}（${p.proposal.items.length}品番）</span>` : ""}
+      </div>
+      <div class="actions">
+        <label class="hint">販売数の集計に使うZOZO売上CSV（任意・複数可） <input type="file" id="sp-sales-input" accept=".csv,text/csv" multiple></label>
+        ${salesHtml}
+      </div>
+      ${p.error ? `<p class="error" style="white-space:pre-line">${escapeHtml(p.error)}</p>` : ""}
+      ${settingsHtml}
+      ${tableHtml}
     </div>
   `;
 }
@@ -2863,6 +3191,24 @@ function onClick(e) {
     const msg = document.getElementById("settings-saved-msg");
     msg.textContent = "保存しました。";
     setTimeout(() => { if (msg) msg.textContent = ""; }, 1500);
+  } else if (action === "sp-save-settings") {
+    salePlanSaveSettingsFromUI();
+    render();
+  } else if (action === "sp-reset-overrides") {
+    state.salePlan.overrides = {};
+    render();
+  } else if (action === "sp-clear-sales") {
+    state.salePlan.sales = [];
+    render();
+  } else if (action === "sp-download") {
+    const results = salePlanCompute();
+    const targets = results.filter((r) => r.included);
+    if (targets.length === 0) { alert("エントリー対象の行がありません。"); return; }
+    const bad = targets.filter((r) => r.final > r.item.entry);
+    if (bad.length && !confirm(`${bad.length}件がエントリー価格（上限）を超えています。このまま出力しますか？`)) return;
+    const enc = salesEncodeShiftJis(salePlanCsv(results));
+    if (enc.unmapped.length > 0) alert(`Shift-JISに変換できない文字を「?」に置き換えました: ${[...new Set(enc.unmapped)].join(" ")}`);
+    downloadFile(`セール提案_${state.salePlan.proposal.name.replace(/\.csv$/i, "")}.csv`, enc.bytes, "text/csv;charset=shift_jis");
   } else if (action === "sales-clear") {
     state.sales.files = []; state.sales.error = "";
     render();
@@ -2959,6 +3305,21 @@ function onClick(e) {
 document.addEventListener("change", (e) => {
   if (e.target.id === "sales-file-input") {
     salesAddFiles([...e.target.files]);
+    return;
+  }
+  if (e.target.id === "sp-proposal-input" && e.target.files[0]) { salePlanLoadProposal(e.target.files[0]); return; }
+  if (e.target.id === "sp-sales-input") { salePlanAddSales([...e.target.files]); return; }
+  if (e.target.classList && e.target.classList.contains("sp-include")) {
+    state.salePlan.included[Number(e.target.dataset.idx)] = e.target.checked;
+    render();
+    return;
+  }
+  if (e.target.classList && e.target.classList.contains("sp-price")) {
+    const idx = Number(e.target.dataset.idx);
+    const v = e.target.value.trim();
+    if (v === "") delete state.salePlan.overrides[idx];
+    else state.salePlan.overrides[idx] = saleNum(v);
+    render();
     return;
   }
   if (e.target.id === "sales-header") { state.sales.header = e.target.checked; return; }
