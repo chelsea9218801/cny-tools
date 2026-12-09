@@ -1258,6 +1258,7 @@ async function tcGenerateMasterRegistrationForBatch(batchId) {
 const state = {
   topTab: "home", step: "paste",
   sales: { files: [], header: true, encoding: "sjis", error: "" },
+  janFill: { text: "", result: null, error: "" },
   // セール価格提案: proposal=ZOZOの提案表, sales=販売数の集計元にするZOZO売上CSV
   salePlan: { proposal: null, sales: [], overrides: {}, included: {}, error: "", filterGroup: "all", filterTier: "all" },
   rawHeaders: [], rawRows: [], columnMapping: null, analysisResult: null,
@@ -1311,6 +1312,7 @@ function render() {
       <h1>ZOZO品番発行アプリ</h1>
       <nav class="top-nav">
         <button data-action="tab" data-tab="home" class="${state.topTab === "home" ? "active" : ""}">ホーム</button>
+        <button data-action="tab" data-tab="janfill" class="${state.topTab === "janfill" ? "active" : ""}">JAN付与</button>
         <button data-action="tab" data-tab="process" class="${state.topTab === "process" ? "active" : ""}">品番発行</button>
         <button data-action="tab" data-tab="registered" class="${state.topTab === "registered" ? "active" : ""}">登録済み一覧</button>
         <button data-action="tab" data-tab="history" class="${state.topTab === "history" ? "active" : ""}">変換履歴</button>
@@ -1332,6 +1334,7 @@ function render() {
 function renderMain() {
   if (state.topTab === "home") return renderHomeScreen();
   if (state.topTab === "sales") return renderSalesScreen();
+  if (state.topTab === "janfill") return renderJanFillScreen();
   if (state.topTab === "saleplan") return renderSalePlanScreen();
   if (state.topTab === "registered") return renderRegisteredScreen();
   if (state.topTab === "history") return renderHistoryScreen();
@@ -2319,6 +2322,7 @@ async function cloudStartup() {
 /* ================= メインメニュー ================= */
 function renderHomeScreen() {
   const cards = [
+    ["janfill", "🔎", "JAN付与", "SQGのZOZO店在庫に、CNYツールの商品マスタからJANを付けます。そのまま品番発行へ進めます。"],
     ["process", "🆕", "品番発行", "SQG/在庫データを貼り付けて、似た商品を統合しZOZO品番を発行します。"],
     ["registered", "📋", "登録済み一覧", "確定済みのZOZO品番・SKUを一覧で確認・編集・削除します。"],
     ["history", "🕘", "変換履歴", "確定した内容の履歴確認、振替の修正、マスタ登録データの発行を行います。"],
@@ -2533,6 +2537,118 @@ function renderSalesScreen() {
       `}
     </div>
   `;
+}
+
+/* ================= JAN付与（SQG在庫データ → JAN列を追加） =================
+   SQGからダウンロードしたZOZO店の在庫一覧（タブ区切り・見出し付き）を貼り付けると、
+   「品番＋カラー＋サイズ」でCNYツールの商品マスタからJANを引き、末尾にJAN列を足して返す。
+   商品マスタはCNYツール（同じ tools.chelsea-ny.com）がブラウザ内（IndexedDB）に保存しているものを
+   そのまま読む。キーの作り方・DB構造はCNYツールの masterKey / openMasterDB と同じにしてある。 */
+const CNY_MASTER_DB = "cny-tools-master";
+const CNY_MASTER_STORE = "rows";
+function cnyNormCode(v) {
+  const s = String(v == null ? "" : v).trim();
+  return /^\d+$/.test(s) ? s.replace(/^0+(?=\d)/, "") : s;
+}
+function cnyMasterKey(itemNo, color, size) {
+  return `${cnyNormCode(itemNo)}|${cnyNormCode(color)}|${cnyNormCode(size)}`;
+}
+function cnyMasterMeta() {
+  try { return JSON.parse(localStorage.getItem("cny-tools-master-meta") || "null"); } catch (e) { return null; }
+}
+function cnyOpenMasterDB() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(CNY_MASTER_DB, 1);
+    // CNYツール側と同じ構造で作る（先にこちらが開いてもCNYツールが壊れないように）
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(CNY_MASTER_STORE)) db.createObjectStore(CNY_MASTER_STORE, { keyPath: "key" });
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+async function cnyLookupMaster(keys) {
+  const db = await cnyOpenMasterDB();
+  const found = new Map();
+  await new Promise((resolve, reject) => {
+    const tx = db.transaction(CNY_MASTER_STORE, "readonly");
+    const store = tx.objectStore(CNY_MASTER_STORE);
+    for (const k of new Set(keys)) {
+      const req = store.get(k);
+      req.onsuccess = () => { if (req.result) found.set(k, req.result); };
+    }
+    tx.oncomplete = resolve;
+    tx.onerror = () => reject(tx.error);
+  });
+  db.close();
+  return found;
+}
+
+async function janFillRun() {
+  const jf = state.janFill;
+  jf.error = ""; jf.result = null;
+  const lines = jf.text.replace(/\r\n?/g, "\n").split("\n").filter((l) => l.trim() !== "");
+  if (lines.length < 2) { jf.error = "見出し行を含めて、在庫データを貼り付けてください。"; render(); return; }
+  const header = lines[0].split("\t").map((h) => h.trim());
+  const bi = header.indexOf("品番"), ci = header.indexOf("カラー"), si = header.indexOf("サイズ");
+  if (bi < 0 || ci < 0 || si < 0) { jf.error = "見出しに「品番」「カラー」「サイズ」の列が見つかりません。SQGの在庫一覧を見出しごと貼り付けてください。"; render(); return; }
+  const rows = lines.slice(1).map((l) => l.split("\t"));
+  const keys = rows.map((r) => cnyMasterKey(r[bi], r[ci], r[si]));
+  let found;
+  try { found = await cnyLookupMaster(keys); }
+  catch (err) { jf.error = `商品マスタを読み込めませんでした（${err.message || err}）。`; render(); return; }
+  const outRows = rows.map((r, i) => {
+    const m = found.get(keys[i]);
+    const cells = header.map((_, ci2) => (r[ci2] ?? "").trim());
+    return { cells, jan: m ? String(m.jan || "").trim() : "" };
+  });
+  jf.result = { header, rows: outRows };
+  render();
+}
+function janFillTsv() {
+  const r = state.janFill.result;
+  return [[...r.header, "JAN"].join("\t"), ...r.rows.map((x) => [...x.cells, x.jan].join("\t"))].join("\n");
+}
+
+function renderJanFillScreen() {
+  const jf = state.janFill;
+  const meta = cnyMasterMeta();
+  const masterHtml = meta
+    ? `<p class="hint">商品マスタ：CNYツールのデータ ${meta.count.toLocaleString("ja-JP")}件（${new Date(meta.updatedAt).toLocaleString("ja-JP")} 取得）。古い場合はCNYツールで「クラウドから取得」を押してください。</p>`
+    : `<p class="error">CNYツールの商品マスタがこのブラウザにありません。先に <a href="/" target="_blank" style="color:#a29bfe">CNYツール</a> を開いて「クラウドから取得」を押してから、この画面を開き直してください。${location.protocol === "file:" ? "（ダブルクリックで開いた版では使えません。https://tools.chelsea-ny.com/zozo/ で開いてください）" : ""}</p>`;
+  let resultHtml = "";
+  const r = jf.result;
+  if (r) {
+    const miss = r.rows.filter((x) => !x.jan).length;
+    const preview = r.rows.slice(0, 200).map((x) => `<tr>${x.cells.map((v) => `<td>${escapeHtml(v)}</td>`).join("")}<td ${x.jan ? "" : 'style="color:#ff6b6b"'}>${x.jan ? escapeHtml(x.jan) : "見つからない"}</td></tr>`).join("");
+    resultHtml = `
+      <h3>結果（全${r.rows.length}行）</h3>
+      ${miss ? `<p class="error">${miss}件はマスタにJANが見つかりませんでした（JAN列は空欄で出力します）。</p>` : `<p class="hint">すべての行にJANが付きました。</p>`}
+      <div class="actions">
+        <button class="primary" data-action="jf-to-process">このデータで品番発行へ進む</button>
+        <button data-action="jf-copy">コピー（見出し付き）</button>
+        <button data-action="jf-download">ダウンロード（TSV）</button>
+      </div>
+      <div class="table-scroll"><table>
+        <thead><tr>${r.header.map((h) => `<th>${escapeHtml(h)}</th>`).join("")}<th>JAN</th></tr></thead>
+        <tbody>${preview}</tbody>
+      </table></div>
+      ${r.rows.length > 200 ? `<p class="hint">先頭200行を表示しています（コピー・ダウンロードは全行）。</p>` : ""}`;
+  }
+  return `
+    <div class="screen">
+      <h2>JAN付与</h2>
+      <p class="hint">SQGからダウンロードしたZOZO店の在庫一覧を、見出し行ごと貼り付けてください。「品番＋カラー＋サイズ」で商品マスタからJANを探し、末尾にJAN列を追加します。</p>
+      ${masterHtml}
+      <textarea id="jf-input" rows="10" placeholder="ブランド	店舗	店舗区分	…	品番	商品名	カラー	サイズ	…（タブ区切り）">${escapeHtml(jf.text)}</textarea>
+      ${jf.error ? `<p class="error">${escapeHtml(jf.error)}</p>` : ""}
+      <div class="actions">
+        <button class="primary" data-action="jf-run">JANを付ける</button>
+        <button data-action="jf-clear">クリア</button>
+      </div>
+      ${resultHtml}
+    </div>`;
 }
 
 /* ================= セール価格提案 =================
@@ -2910,6 +3026,24 @@ function onClick(e) {
 
   if (action === "tab") {
     state.topTab = el.dataset.tab;
+    render();
+  } else if (action === "jf-run") {
+    state.janFill.text = document.getElementById("jf-input").value;
+    janFillRun();
+  } else if (action === "jf-clear") {
+    state.janFill = { text: "", result: null, error: "" };
+    render();
+  } else if (action === "jf-copy") {
+    copyToClipboard(janFillTsv());
+  } else if (action === "jf-download") {
+    downloadFile(`JAN付き在庫_${Date.now()}.tsv`, "﻿" + janFillTsv(), "text/tab-separated-values;charset=utf-8");
+  } else if (action === "jf-to-process") {
+    const { headers, rows } = parseTsv(janFillTsv());
+    state.rawHeaders = headers;
+    state.rawRows = rows;
+    state.columnMapping = null; state.analysisResult = null;
+    state.step = "mapping";
+    state.topTab = "process";
     render();
   } else if (action === "load-paste") {
     const text = document.getElementById("paste-area").value;
