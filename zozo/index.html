@@ -3065,7 +3065,8 @@ function salePlanCompute() {
    ・後から出した指示ほど優先。rest=true は「残り」（他のどのルールにも当たらない商品）用
    ・手で直した価格／チェックはルールより優先 */
 const SALE_AI_KEY = "zozo_gemini_api_key"; // このPCのブラウザ内だけに保存（バックアップ・ドライブ連携には含めない）
-const SALE_AI_MODEL = "gemini-3.8-flash";
+// 混雑や無料枠の上限のときは、次のモデルへ順に切り替える（どれも無料枠あり）
+const SALE_AI_MODELS = ["gemini-3.8-flash", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"];
 const SALE_AI_URL = "https://generativelanguage.googleapis.com/v1beta/interactions";
 const SALE_FIELDS = ["lastOrderDate", "registeredDate", "sold", "stock", "proper", "group", "parentType", "childType", "brandNo", "name"];
 const SALE_OPS = ["lt", "lte", "gt", "gte", "eq", "ne", "in", "notIn", "includes", "notIncludes"];
@@ -3324,35 +3325,55 @@ function saleAiSystem(info) {
 - childType: ${info.childType.join("、")}
 - brandNo: 品番 / name: 商品名（キャラクター名やブランド名は name の includes）
 
+あいまいな指示の扱い:
+- 担当者は話し言葉で大まかに書く。具体的な数字に置き換えて必ずルールにし、決めた数字は notes に書く。
+- 目安: 在庫が少ない=3以下 / 多い=20以上 / 多すぎる・大量=50以上。「10%前後」は10、「50%以上も致し方ない」は50。
+- 「段階的に」「加味して」は、最終注文日の古さ（月ごと）と在庫数を組み合わせた複数のルールに分ける。最終注文日が古いほど、在庫が多いほど value を大きくし、担当者が書いた最小と最大の間に収める。
+- 「その中で」は、直前の条件を引き継いで conditions に入れる。
+- 広い条件を先に、狭い条件や値引きの大きい段階を後に置く（後ろが優先されるため）。
+- 期間は同じ項目の gte と lt を2つ並べて表す。「夏しか売れていない」は最終注文日が直近の6月1日以降かつ9月1日より前とみなし、そのことを notes に書く。
+- 「注意したい」「気をつけたい」だけで値引きの指示がないものはルールにせず、unclear に書く。
+
 指示にない値引きは作らない。「たたきを作って」のように残りの扱いが書かれていなければ、残りのルールは作らない（アプリの提案値になる）。
 解釈に幅があって自分で決めたことは notes に、項目で表せず反映できなかった部分は unclear に、短い日本語で書く。`;
 }
 async function saleAskGemini(text, info) {
-  let res;
-  try {
-    res = await fetch(SALE_AI_URL, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-goog-api-key": localStorage.getItem(SALE_AI_KEY) },
-      signal: AbortSignal.timeout(60000),
-      body: JSON.stringify({
-        model: SALE_AI_MODEL,
-        store: false, // やり取りをGoogle側の履歴に残さない（既定では保存される）
-        system_instruction: saleAiSystem(info),
-        input: text,
-        generation_config: { thinking_level: "low", max_output_tokens: 16000 },
-        response_format: { type: "text", mime_type: "application/json", schema: SALE_AI_SCHEMA },
-      }),
-    });
-  } catch (err) {
-    throw new Error(err.name === "TimeoutError" ? "Geminiの応答が1分以内に返りませんでした" : "Geminiに接続できませんでした");
+  let body = null;
+  const tried = [];
+  for (let i = 0; i < SALE_AI_MODELS.length && !body; i++) {
+    const model = SALE_AI_MODELS[i];
+    if (i === 1) await new Promise((r) => setTimeout(r, 2500)); // 同じモデルでの再試行は少し待ってから
+    let res;
+    try {
+      res = await fetch(SALE_AI_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-goog-api-key": localStorage.getItem(SALE_AI_KEY) },
+        signal: AbortSignal.timeout(60000),
+        body: JSON.stringify({
+          model,
+          store: false, // やり取りをGoogle側の履歴に残さない（既定では保存される）
+          system_instruction: saleAiSystem(info),
+          input: text,
+          generation_config: { max_output_tokens: 16000 },
+          response_format: { type: "text", mime_type: "application/json", schema: SALE_AI_SCHEMA },
+        }),
+      });
+    } catch (err) {
+      if (err.name !== "TimeoutError") throw new Error("Geminiに接続できませんでした");
+      tried.push(`${model}: 応答なし`);
+      if (i === 0) i = 1; // 1分待って返らないモデルには再試行しない
+      continue;
+    }
+    const data = await res.json().catch(() => null);
+    if (res.ok) { body = data || {}; break; }
+    const e = (Array.isArray(data) ? data[0] : data) || {}, msg = (e.error && e.error.message) || "";
+    if (res.status === 401 || res.status === 403 || /api key/i.test(msg)) throw new Error(`GeminiのAPIキーが正しくないか、使う権限がありません（${res.status} ${msg}）`);
+    tried.push(`${model}: ${res.status} ${msg}`.trim());
+    if (i === 0 && res.status < 500) i = 1; // 上限や形式のエラーは再試行しても変わらない
   }
-  const body = await res.json().catch(() => null);
-  if (!res.ok) {
-    const e = (Array.isArray(body) ? body[0] : body) || {}, msg = (e.error && e.error.message) || "";
-    if (res.status === 429) throw new Error("Geminiの無料枠の上限に達しました。時間をおくと、また使えます");
-    if (res.status === 401 || res.status === 403 || /api key/i.test(msg)) throw new Error("GeminiのAPIキーが正しくないか、使う権限がありません");
-    if (res.status >= 500) throw new Error("Geminiが混み合っています。少し待ってからやり直してください");
-    throw new Error(`Geminiがリクエストを受け付けませんでした（${res.status} ${msg}）`);
+  if (!body) {
+    const why = tried.some((x) => / 5\d\d/.test(x)) ? "Geminiが混み合っています" : tried.every((x) => / 429/.test(x)) ? "Geminiの無料枠の上限に達しました" : "Geminiが使えませんでした";
+    throw new Error(`${why}（${tried.join(" / ")}）`);
   }
   if (!body || body.status !== "completed") throw new Error(`解釈を完了できませんでした（${body ? body.status : "応答なし"}）`);
   const json = (body.steps || []).filter((s) => s.type === "model_output").flatMap((s) => s.content || []).filter((c) => c.type === "text").map((c) => c.text).join("");
@@ -3383,7 +3404,16 @@ async function saleRunInstruction(text) {
     p.aiBusy = false;
     if (p.proposal.items !== items) { render(); return; } // 待っている間に別の提案表に替わった
   }
-  if (!out) out = saleParseInstruction(text, info);
+  if (!out) {
+    out = saleParseInstruction(text, info);
+    // Geminiが使えず標準でも一部しか読めないときは、半端に値引きを反映せず、文章を残してやり直せるようにする
+    if (failed && out.unclear.length) {
+      p.lastRun = { text, by: "none", failed: failed.replace("Geminiで読み取れなかったため、標準の読み取りで処理しました：", "Geminiで読み取れませんでした。標準の読み取りでは一部しか分からない文章なので、何も反映していません。少し待ってから、もう一度押してください："), unclear: [], notes: [] };
+      p.instruction = text;
+      render();
+      return;
+    }
+  }
   out.rules.forEach((r) => { r.id = ++p.ruleSeq; r.label = saleRuleLabel(r); });
   p.rules.push(...out.rules);
   p.lastRun = { text, by, failed, unclear: out.unclear, notes: out.notes };
