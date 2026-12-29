@@ -153,6 +153,19 @@ tbody tr:last-child td{border-bottom:0}
 .sp-tier-hot{background:var(--ok-soft);color:var(--ok)}.sp-tier-normal{background:#eef0f5;color:#596079}
 .sp-tier-slow{background:var(--warn-soft);color:var(--warn)}.sp-tier-dead{background:var(--danger-soft);color:var(--danger)}
 
+.sp-ask{margin:16px 0;padding:18px 20px;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow-sm)}
+.sp-ask-title{display:block;font-size:15px;font-weight:700;margin-bottom:8px}
+.sp-ask textarea{font-family:inherit;font-size:15px}
+.sp-ask input[type=password]{padding:8px 11px;border-radius:var(--radius-sm);border:1px solid var(--line-strong);font-size:14px;min-width:260px}
+.sp-ask details{margin-top:10px;font-size:13px}
+.sp-ask details summary{cursor:pointer}
+.sp-rules{list-style:none;margin:12px 0 8px;display:flex;flex-direction:column;gap:6px}
+.sp-rule{display:flex;align-items:center;gap:12px;padding:6px 8px 6px 6px;border:1px solid var(--line);border-radius:var(--radius-sm);font-size:13.5px}
+.sp-rule.on{border-color:var(--accent);background:var(--accent-soft)}
+.sp-rule .sp-rule-main{flex:1;text-align:left;border:0;background:none;box-shadow:none;padding:5px 8px;white-space:normal}
+.sp-rule b{white-space:nowrap;font-variant-numeric:tabular-nums}
+.sp-rule-loss{color:var(--danger);font-weight:700;white-space:nowrap}
+
 /* ================= effects ================= */
 /* 背景：ゆっくり動くオーロラ＋粒子感 */
 .fx-aurora{position:fixed;inset:-20vmax;z-index:-2;pointer-events:none;filter:blur(70px) saturate(140%);opacity:.55}
@@ -1399,7 +1412,8 @@ const state = {
   sales: { files: [], header: true, encoding: "sjis", error: "" },
   janFill: { text: "", result: null, error: "" },
   // セール価格提案: proposal=ZOZOの提案表, sales=販売数の集計元にするZOZO売上CSV
-  salePlan: { proposal: null, sales: [], overrides: {}, included: {}, error: "", filterGroup: "all", filterTier: "all" },
+  salePlan: { proposal: null, sales: [], overrides: {}, included: {}, error: "", filterGroup: "all", filterTier: "all",
+    goods: null, rules: [], ruleSeq: 0, filterRule: 0, instruction: "", lastRun: null, aiBusy: false },
   rawHeaders: [], rawRows: [], columnMapping: null, analysisResult: null,
   tagSubTab: "convert", tcResult: null,
   manualUnions: [], openAddPicker: null,
@@ -2908,7 +2922,7 @@ const DEFAULT_SALE_SETTINGS = {
   categoryMap: {
     "帽子": "帽子", "バッグ": "バッグ",
     "財布/小物": "服飾小物", "ヘアアクセサリー": "服飾小物", "アクセサリー": "服飾小物",
-    "シューズ": "服飾小物", "ルームウェア": "服飾小物",
+    "シューズ": "服飾小物", "ルームウェア": "服飾小物", "ファッション雑貨": "服飾小物",
   },
 };
 function getSaleSettings() {
@@ -2982,7 +2996,7 @@ function saleSalesSummary(salesFiles) {
   return { qty, days, from: ds[0], to: ds[ds.length - 1] };
 }
 
-function salePlanItem(item, s, summary) {
+function salePlanItem(item, s, summary, asOf) {
   const group = s.categoryMap[item.parentType] || "雑貨";
   const g = s.groups[group];
   const cost = item.proper * (1 - g.margin / 100);
@@ -2999,7 +3013,7 @@ function salePlanItem(item, s, summary) {
     tier = cover <= 30 ? "hot" : cover <= 90 ? "normal" : cover <= 180 ? "slow" : "dead";
   } else {
     const d = saleYmdToDate(item.lastOrder);
-    const ago = d ? Math.floor((Date.now() - d.getTime()) / 86400000) : null;
+    const ago = d ? Math.floor((asOf.getTime() - d.getTime()) / 86400000) : null;
     basis = ago === null ? `注文履歴なし・在庫${item.stock}` : `最終注文${ago}日前・在庫${item.stock}`;
     tier = ago === null ? "dead" : ago <= 7 ? "hot" : ago <= 30 ? "normal" : ago <= 90 ? "slow" : "dead";
   }
@@ -3024,20 +3038,411 @@ function salePlanCompute() {
   if (!p.proposal) return [];
   const s = getSaleSettings();
   const summary = saleSalesSummary(p.sales);
+  const ctx = saleRuleContext(s, summary);
   return p.proposal.items.map((item, i) => {
-    const plan = salePlanItem(item, s, summary);
+    const plan = salePlanItem(item, s, summary, ctx.asOf);
+    const rule = p.rules.length ? saleApplyRules(item, plan.price, p.rules, ctx) : null;
+    const ruled = !!(rule && rule.label);
     const ov = p.overrides[i];
-    const final = ov !== undefined ? ov : plan.price;
+    const final = ov !== undefined ? ov : ruled ? Math.max(Math.min(rule.price, item.entry), item.minPrice) : plan.price;
     const profit = final * (1 - s.fee / 100) - plan.cost;
-    const defaultIncluded = item.stock > 0 && !plan.unprofitable;
+    const defaultIncluded = item.stock > 0 && (rule ? rule.included : !plan.unprofitable);
     const included = p.included[i] !== undefined ? p.included[i] : defaultIncluded;
     const warns = [];
     if (final > item.entry) warns.push("エントリー価格を超えています");
-    if (final < plan.floor) warns.push("利益下限を下回っています");
+    if (profit < 0) warns.push("赤字");
+    else if (final < plan.floor) warns.push("利益下限を下回っています");
     if (item.stock <= 0) warns.push("在庫なし");
-    return { item, plan, final, profit, rate: final > 0 ? profit / final : 0, included, overridden: ov !== undefined, warns };
+    return { item, plan, final, profit, rate: final > 0 ? profit / final : 0, included, rule, overridden: ov !== undefined, warns };
   });
 }
+/* ================= セール価格提案：言葉での指示 =================
+   「10月から一回も動いていないものは50%、最近売れているものは対象外」のような文章をルールに直し、
+   各商品に当てはめる。価格の計算は必ずこのアプリ側で行い、文章の解釈だけを次のどちらかで行う。
+   ・標準：saleParseInstruction（決まった言い回しをこのPC内で読み取る。無料・外部送信なし）
+   ・任意：Gemini API（無料枠のAPIキーを登録したPCだけ。指示文と商品タイプの一覧だけを送り、価格・原価・在庫は送らない）
+   ルール = { label, rest, conditions:[{field,op,value}]（すべて満たす）, action, value }
+   ・後から出した指示ほど優先。rest=true は「残り」（他のどのルールにも当たらない商品）用
+   ・手で直した価格／チェックはルールより優先 */
+const SALE_AI_KEY = "zozo_gemini_api_key"; // このPCのブラウザ内だけに保存（バックアップ・ドライブ連携には含めない）
+const SALE_AI_MODEL = "gemini-3.8-flash";
+const SALE_AI_URL = "https://generativelanguage.googleapis.com/v1beta/interactions";
+const SALE_FIELDS = ["lastOrderDate", "registeredDate", "sold", "stock", "proper", "group", "parentType", "childType", "brandNo", "name"];
+const SALE_OPS = ["lt", "lte", "gt", "gte", "eq", "ne", "in", "notIn", "includes", "notIncludes"];
+const SALE_ACTIONS = ["off", "moreOff", "price", "exclude", "include"];
+const SALE_NEW_DAYS = 30;
+
+const saleYmd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const saleAddDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+// 「◯日前」の基準日。古い提案表を後日開いても判定が変わらないよう、表の中で一番新しい注文日を使う
+function saleAsOf(proposal) {
+  const ds = proposal.items.map((it) => saleYmdToDate(it.lastOrder)).filter(Boolean);
+  return ds.length ? new Date(Math.max(...ds)) : new Date();
+}
+
+/* ---------- ルールの適用 ---------- */
+function saleCondOk(c, item, ctx) {
+  const v = String(c.value);
+  if (c.field === "lastOrderDate" || c.field === "registeredDate") {
+    const d = c.field === "lastOrderDate" ? saleYmdToDate(item.lastOrder) : ctx.registered[item.brandNo];
+    if (v === "none") return c.op === "ne" ? !!d : !d;
+    // 注文履歴なしは「ずっと前から動いていない」扱い。登録日が不明なものは登録日の条件に当てない
+    if (!d) return c.field === "lastOrderDate" && (c.op === "lt" || c.op === "lte");
+    const a = saleYmd(d);
+    return { lt: a < v, lte: a <= v, gt: a > v, gte: a >= v, eq: a === v, ne: a !== v }[c.op] || false;
+  }
+  if (c.field === "sold" || c.field === "stock" || c.field === "proper") {
+    if (c.field === "sold" && !ctx.summary) return false;
+    const a = c.field === "sold" ? (ctx.summary.qty[item.brandNo] || 0) : item[c.field], b = saleNum(v);
+    return { lt: a < b, lte: a <= b, gt: a > b, gte: a >= b, eq: a === b, ne: a !== b }[c.op] || false;
+  }
+  const a = normalizeStr(c.field === "group" ? ctx.groupOf(item) : item[c.field]).toLowerCase();
+  const list = v.split("|").map((x) => normalizeStr(x).toLowerCase()).filter(Boolean);
+  if (c.op === "eq" || c.op === "in") return list.includes(a);
+  if (c.op === "ne" || c.op === "notIn") return !list.includes(a);
+  if (c.op === "includes") return list.some((x) => a.includes(x));
+  if (c.op === "notIncludes") return !list.some((x) => a.includes(x));
+  return false;
+}
+// 「動いていない」系の条件か（新商品を巻き込まないようにするための判定）
+function saleIsStaleRule(rule) {
+  return rule.conditions.some((c) => c.field === "lastOrderDate" && (c.op === "lt" || c.op === "lte" || (c.op === "eq" && c.value === "none")));
+}
+function saleRuleHit(rule, item, ctx) {
+  if (!rule.conditions.every((c) => saleCondOk(c, item, ctx))) return false;
+  const reg = ctx.registered[item.brandNo];
+  if (saleIsStaleRule(rule) && !rule.conditions.some((c) => c.field === "registeredDate") && reg && reg >= saleAddDays(ctx.asOf, -SALE_NEW_DAYS)) return "new";
+  return true;
+}
+function saleRuleContext(s, summary) {
+  const p = state.salePlan;
+  return { summary, asOf: saleAsOf(p.proposal), registered: (p.goods && p.goods.registered) || {}, groupOf: (it) => s.categoryMap[it.parentType] || "雑貨" };
+}
+// 1商品にルールを当てた結果 { price, included, label, keptNew }（どのルールにも当たらなければ null）
+function saleApplyRules(item, basePrice, rules, ctx) {
+  let hit = null, keptNew = false;
+  const apply = (rule) => {
+    const cur = hit || { price: basePrice, included: true };
+    const h = { ...cur, label: rule.label, ruleId: rule.id };
+    if (rule.action === "exclude") h.included = false;
+    else {
+      h.included = true;
+      if (rule.action === "off") h.price = salePriceFromOff(item.proper, rule.value);
+      else if (rule.action === "moreOff") h.price = salePriceFromOff(item.proper, (1 - cur.price / item.proper) * 100 + rule.value);
+      else if (rule.action === "price") h.price = rule.value;
+    }
+    hit = h;
+  };
+  for (const rule of rules.filter((r) => !r.rest)) {
+    const m = saleRuleHit(rule, item, ctx);
+    if (m === "new") keptNew = true;
+    else if (m) apply(rule);
+  }
+  const rest = rules.filter((r) => r.rest).pop();
+  if (!hit && rest) apply(rest);
+  // 「動いていない」から外した新商品は、提案値で値引きせずセール対象外にしておく
+  return hit ? { ...hit, keptNew: false } : keptNew ? { keptNew, included: false } : null;
+}
+
+/* ---------- 文章 → ルール（このPC内での読み取り） ---------- */
+function saleCondText(c) {
+  const f = { lastOrderDate: "最終注文日", registeredDate: "登録日", sold: "販売数", stock: "在庫", proper: "プロパー価格", group: "区分", parentType: "商品タイプ", childType: "商品タイプ", brandNo: "品番", name: "商品名" }[c.field];
+  const v = String(c.value).replace(/\|/g, "・").replace(/^(\d{4})-(\d\d)-(\d\d)$/, "$1/$2/$3");
+  if (c.field === "lastOrderDate" && c.value === "none") return c.op === "ne" ? "注文履歴あり" : "注文履歴なし";
+  if (c.field === "lastOrderDate" && c.op === "lt") return `${v}以降の注文なし`;
+  if (c.field === "lastOrderDate" && c.op === "gte") return `${v}以降に注文あり`;
+  return `${f}${{ lt: `が${v}未満`, lte: `が${v}以下`, gt: `が${v}超`, gte: `が${v}以上`, eq: `が${v}`, in: `が${v}`, ne: `が${v}以外`, notIn: `が${v}以外`, includes: `に「${v}」を含む`, notIncludes: `に「${v}」を含まない` }[c.op]}`;
+}
+function saleRuleLabel(r) {
+  const cond = r.rest ? "残りの商品" : r.conditions.length ? r.conditions.map(saleCondText).join(" かつ ") : "全商品";
+  const act = { off: `${r.value}%OFF`, moreOff: r.value >= 0 ? `さらに${r.value}%下げる` : `${-r.value}%戻す`, price: `${saleYen(r.value)}円`, exclude: "セール対象外", include: "対象に入れる（価格は提案値）" }[r.action];
+  return `${cond} → ${act}`;
+}
+// 条件として読み取れた言い回しを取り除き、残った言葉（キャラクター名や「赤い」など）を返す。
+// 残った言葉を黙って捨てると、指示より広い範囲を値引きしてしまうため必ず確認する
+function saleLeftoverWords(text) {
+  const t = text
+    .replace(/(\d{4}年)?\d{1,2}月(\d{1,2}日)?|\d+(日|週間?|[かヶカケヵ]月)(以上|以内|間|前)?|\d[\d,]*円|\d+[点個枚]/g, "　")
+    .replace(/[A-Z]{2}-\d{2}[A-Z]{3}[A-Z]{2}\d+|\d{3}-[A-Za-z0-9-]+/g, "　")
+    .replace(/売れ筋|死に筋|売れ行き|売れて(い)?(る|ない|た)|売れ(ない|た|ず)|動いて(い)?(る|ない|た)|動[いきか](た|が|の)?(悪い|ない|ず)?|注文|履歴|不動|滞留|人気|好調|在庫|登録したばかり|新商品|新作|新着/g, "　")
+    .replace(/に?入って(から)?|最近|直近|今月|先月|半年|現在|一回|一度|1回|1度|全然|全く|以降|以来|以前|以外|以上|以下|未満|超|多[いめ]?|少(ない|なめ)?|余(って|り)/g, "　")
+    .replace(/全商品|全部|全体|全て|一律|商品|品番|品|物|系|類|関連|OFF|オフ|セール|エントリー|対象|プロパー|価格|上代|値引き?|割引|円|程度|位|一旦|叩き台?|作って|作成|願い|基本|除外|除いて|外して|設定|残り|他|の?間/gi, "　");
+  return (t.match(/[一-龠々ァ-ヶーA-Za-z0-9]+い?|[ぁ-ん]{4,}/g) || []).filter((w) => !/^\d+$/.test(w));
+}
+function saleParseCondition(raw, info) {
+  const t = raw, conds = [];
+  const asOf = info.asOf;
+  const add = (field, op, value) => conds.push({ field, op, value: String(value) });
+  if (/残り(?!わずか|少)|のこり|あとは|それ以外|そのほか|その他は|ほかは|他は|以外は全部/.test(t)) return { rest: true, conditions: [] };
+
+  const notMoved = /(動|うご|売|う)[^、。]{0,5}(ない|ず|無)|注文(が|も|履歴)?(ない|なし|無)|動き(が|の)?悪|不動|滞留|死に筋/.test(t);
+  const moved = !notMoved && /売れ(て|た|筋)|動いて(い)?る|動いた|注文(が)?ある|人気|好調/.test(t);
+  if (notMoved || moved) {
+    let from = null, m;
+    if ((m = /(?:(\d{4})年)?(\d{1,2})月(?:(\d{1,2})日)?/.exec(t))) {
+      const mo = Number(m[2]), y = m[1] ? Number(m[1]) : (mo > asOf.getMonth() + 1 ? asOf.getFullYear() - 1 : asOf.getFullYear());
+      from = new Date(y, mo - 1, m[3] ? Number(m[3]) : 1);
+    } else if ((m = /(\d+)(日|週間?|[かヶカケヵ]月)/.exec(t))) {
+      const n = Number(m[1]);
+      from = m[2][0] === "日" ? saleAddDays(asOf, -n) : m[2][0] === "週" ? saleAddDays(asOf, -7 * n) : new Date(asOf.getFullYear(), asOf.getMonth() - n, asOf.getDate());
+    } else if (/半年/.test(t)) from = new Date(asOf.getFullYear(), asOf.getMonth() - 6, asOf.getDate());
+    else if (/今月/.test(t)) from = new Date(asOf.getFullYear(), asOf.getMonth(), 1);
+    else if (/先月/.test(t)) from = new Date(asOf.getFullYear(), asOf.getMonth() - 1, 1);
+    else if (notMoved && /一度も|一回も|1度も|1回も|履歴/.test(t)) add("lastOrderDate", "eq", "none");
+    else { from = saleAddDays(asOf, notMoved ? -60 : -30); info.notes.push(notMoved ? "「動いていない」は直近60日注文なしとして扱いました" : "「最近売れている」は直近30日に注文ありとして扱いました"); }
+    if (from) add("lastOrderDate", notMoved ? "lt" : "gte", saleYmd(from));
+  }
+  if (/新商品|新作|新着|登録したばかり/.test(t)) add("registeredDate", "gte", saleYmd(saleAddDays(asOf, -SALE_NEW_DAYS)));
+
+  const op = (w) => ({ 以上: "gte", 以下: "lte", 未満: "lt", 超: "gt", より多: "gt", より少: "lt" }[w] || "gte");
+  let m;
+  if ((m = /在庫[^\d、。]{0,4}(\d+)[点個枚]?(以上|以下|未満|超|より多|より少)?/.exec(t))) add("stock", op(m[2]), m[1]);
+  else if (/在庫(が|の)?(多|余|たくさん)/.test(t)) { add("stock", "gte", 20); info.notes.push("「在庫が多い」は20点以上として扱いました"); }
+  else if (/在庫(が|の)?(少|わずか|残りわずか)/.test(t)) { add("stock", "lte", 3); info.notes.push("「在庫が少ない」は3点以下として扱いました"); }
+  if ((m = /(\d[\d,]*)円(以上|以下|未満|超|より)/.exec(t))) add("proper", op(m[2]), m[1].replace(/,/g, ""));
+  if ((m = /(\d+)[点個枚](以上|以下|未満)?売れ/.exec(t)) && info.hasSales) add("sold", op(m[2]), m[1]);
+
+  // 商品の種類・名前（長い名前から順に当てる）
+  let rest = t;
+  const not = (w) => new RegExp(`${w.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}(類|系|商品)?以外`).test(t);
+  const quoted = [...t.matchAll(/[「『"]([^」』"]+)[」』"]/g)].map((x) => x[1]);
+  if (quoted.length) { add("name", not(`${quoted[0]}」`) ? "notIncludes" : "includes", quoted.join("|")); quoted.forEach((q) => { rest = rest.replace(q, ""); }); }
+  const groups = [], negGroups = [];
+  const gw = [["服飾小物", ["服飾小物"]], ["服飾", ["帽子", "バッグ", "服飾小物"]], ["帽子", ["帽子"]], ["バッグ", ["バッグ"]], ["バック(?!パック)", ["バッグ"]], ["BAG|bag", ["バッグ"]]];
+  const kinds = { parentType: [], childType: [] };
+  for (const field of ["parentType", "childType"]) {
+    for (const name of info[field]) {
+      if (name === "帽子" || name === "バッグ") continue;
+      // 「ニットキャップ/ビーニー」は「ビーニー」だけでも当たるようにする
+      for (const part of [name, ...name.split(/[/・]/)].filter((x) => x.length >= 2 && x !== "雑貨")) { // 「雑貨」は区分として読む
+        if (rest.includes(part)) { kinds[field].push([name, not(part)]); rest = rest.split(part).join("　"); break; }
+      }
+    }
+  }
+  for (const [re, gs] of gw) if (new RegExp(re).test(rest)) { (not(re) ? negGroups : groups).push(...gs); rest = rest.replace(new RegExp(re, "g"), "　"); }
+  if (/雑貨/.test(rest)) { (not("雑貨") ? negGroups : groups).push("雑貨"); rest = rest.replace(/雑貨/g, "　"); }
+  if (groups.length) add("group", "in", [...new Set(groups)].join("|"));
+  if (negGroups.length) add("group", "notIn", [...new Set(negGroups)].join("|"));
+  for (const field of ["parentType", "childType"]) {
+    const pos = kinds[field].filter((k) => !k[1]).map((k) => k[0]), neg = kinds[field].filter((k) => k[1]).map((k) => k[0]);
+    if (pos.length) add(field, "in", pos.join("|"));
+    if (neg.length) add(field, "notIn", neg.join("|"));
+  }
+  if ((m = /[A-Z]{2}-\d{2}[A-Z]{3}[A-Z]{2}\d+|\d{3}-[A-Za-z0-9-]+/.exec(t))) add("brandNo", "includes", m[0]);
+  // 残った言葉は商品名として探す（ミッフィーのポーチ、など）。商品名にも無ければ「分からない言葉」として返す
+  const unknown = [], pos = [], neg = [];
+  for (const w of saleLeftoverWords(rest)) {
+    const known = w.length >= 2 && info.names.some((n) => n.includes(normalizeStr(w).toLowerCase()));
+    if (known) (not(w) ? neg : pos).push(w);
+    else if (!/^[ぁ-ん]+$/.test(w)) unknown.push(w);
+  }
+  if (pos.length > 1 && /[とや・、]/.test(rest)) add("name", "includes", pos.join("|"));
+  else pos.forEach((w) => add("name", "includes", w));
+  if (neg.length) add("name", "notIncludes", neg.join("|"));
+  if (unknown.length) return { unknown };
+  if (!conds.length && !/全部|全体|すべて|全て|全商品|一律/.test(t)) return null;
+  return { rest: false, conditions: conds };
+}
+function saleParseInstruction(text, info) {
+  // 数字・%などの全角を半角にそろえる。「50〜60%」は間をとる
+  const t = text.normalize("NFKC").replace(/(\d+)\s*[~〜～ー-]\s*(\d+)\s*(%|パー)/g, (_, a, b, u) => { info.notes.push(`${a}〜${b}%は間の${Math.round((+a + +b) / 2)}%にしました`); return `${Math.round((+a + +b) / 2)}${u}`; });
+  const rules = [], unclear = [];
+  const re = /(さらに|もう|あと|プラス|\+)?\s*(\d+(?:\.\d+)?)\s*(?:%|パーセント|パー)\s*(?:くらい|ぐらい|程度)?\s*(?:OFF|オフ|引き?|下げ|戻)?|(\d)\s*割(?:引き?|OFF|オフ)?|半額|(?:セール|エントリー)?(?:の)?(?:対象外|対象から外|対象から除|除外|除いて|外して|やらない|しない|出さない|セールなし)|(\d[\d,]*)円(?=に|で|均一|統一)|(?:セール|エントリー)?対象に(?:入れ|含め|し)/gi;
+  let last = 0, m;
+  while ((m = re.exec(t))) {
+    // 直前の操作から今回の操作までを条件として読む。分からない言葉があれば最後の節だけで読み直す（前置きを飛ばすため）
+    const whole = t.slice(last, m.index).replace(/^[\s　]*(OFF|オフ|引き?|くらい|ぐらい|程度|で|に|して|とし|、|。|する|した)+/i, "");
+    const seg = whole.split(/[、。\n]/).pop();
+    last = re.lastIndex;
+    const w = m[0];
+    let action, value = 0;
+    if (/対象に/.test(w)) action = "include";
+    else if (/半額/.test(w)) { action = "off"; value = 50; }
+    else if (m[2]) { value = Number(m[2]); action = m[1] || /戻/.test(w) ? "moreOff" : "off"; if (/戻/.test(w)) value = -value; }
+    else if (m[3]) { action = "off"; value = Number(m[3]) * 10; }
+    else if (m[4]) { action = "price"; value = saleNum(m[4]); }
+    else action = "exclude";
+    let c = saleParseCondition(whole, info);
+    if ((!c || c.unknown) && seg !== whole && seg.trim()) {
+      const skipped = c && c.unknown, c2 = saleParseCondition(seg, info);
+      if (c2 && !c2.unknown) { c = c2; if (skipped) info.notes.push(`「${skipped.join("」「")}」は条件に使っていません`); }
+    }
+    if (c && c.unknown) { unclear.push(`${(whole + w).trim()}（「${c.unknown.join("」「")}」が分かりません）`); continue; }
+    if (!c || (action === "off" && (value < 0 || value > 95))) { unclear.push((whole + w).trim()); continue; }
+    rules.push({ rest: c.rest, conditions: c.conditions, action, value });
+  }
+  const tail = t.slice(last);
+  if (!rules.length && !unclear.length) unclear.push(text.trim());
+  else if (saleLeftoverWords(tail).some((w) => !/^[ぁ-ん]+$/.test(w))) unclear.push(tail.replace(/^[にでを、。\s]+/, "").trim());
+  return { rules, unclear, notes: [...new Set(info.notes)] };
+}
+
+/* ---------- 文章 → ルール（Gemini API・任意） ---------- */
+const SALE_AI_SCHEMA = {
+  type: "object", additionalProperties: false, required: ["rules", "unclear", "notes"],
+  properties: {
+    rules: {
+      type: "array",
+      items: {
+        type: "object", additionalProperties: false, required: ["rest", "conditions", "action", "value"],
+        properties: {
+          rest: { type: "boolean" },
+          conditions: {
+            type: "array",
+            items: {
+              type: "object", additionalProperties: false, required: ["field", "op", "value"],
+              properties: { field: { type: "string", enum: SALE_FIELDS }, op: { type: "string", enum: SALE_OPS }, value: { type: "string" } },
+            },
+          },
+          action: { type: "string", enum: SALE_ACTIONS },
+          value: { type: "number" },
+        },
+      },
+    },
+    unclear: { type: "array", items: { type: "string" } },
+    notes: { type: "array", items: { type: "string" } },
+  },
+};
+function saleAiSystem(info) {
+  return `あなたはアパレル雑貨店のセール価格担当の補佐です。担当者の日本語の指示を、商品に当てはめるルールに変換します。価格の計算と適用はアプリが行います。
+
+基準日: ${saleYmd(info.asOf)}（「最近」「今月」「10月から」などはこの日から見て解釈する。年の指定がなければ基準日以前の直近の年）
+
+ルールの形:
+- conditions はすべて満たす条件（AND）。「AまたはB」は、同じ項目なら in / includes で値を | 区切り、違う項目ならルールを分ける。空配列は全商品。
+- rest=true は「残り」「それ以外」用で、他のどのルールにも当たらない商品に適用する。conditions は空にする。
+- rules は後ろにあるものほど優先される。例外は後ろに置く。
+- action: off=プロパー価格から value% 引き / moreOff=今の価格からさらに value ポイント引き（戻すときは負の数） / price=value 円にする / exclude=セール対象外 / include=対象に入れて価格はアプリの提案値のまま。off 以外で value を使わないときは 0。
+
+項目:
+- lastOrderDate: 最終注文日（YYYY-MM-DD）。「10月から一回も動いていない」は lt と 10月1日。注文履歴なしは lt に自動で含まれる。注文履歴なしだけを指すときは eq と none。「最近売れている」に期間の指定がなければ基準日の30日前以降（gte）とする。
+- registeredDate: 商品の登録日（YYYY-MM-DD）${info.hasGoods ? "" : "。今回は登録日のデータがないので使わず、必要な指示は unclear に入れる"}
+- sold: 売上データの期間内の販売点数${info.hasSales ? `（${info.salesDays}日分）` : "。今回は売上データがないので使わず、必要なら lastOrderDate で表す"}
+- stock: 在庫点数 / proper: プロパー価格（円）
+- group: 区分（帽子|バッグ|服飾小物|雑貨）。「服飾」は 帽子|バッグ|服飾小物
+- parentType: ${info.parentType.join("、")}
+- childType: ${info.childType.join("、")}
+- brandNo: 品番 / name: 商品名（キャラクター名やブランド名は name の includes）
+
+指示にない値引きは作らない。「たたきを作って」のように残りの扱いが書かれていなければ、残りのルールは作らない（アプリの提案値になる）。
+解釈に幅があって自分で決めたことは notes に、項目で表せず反映できなかった部分は unclear に、短い日本語で書く。`;
+}
+async function saleAskGemini(text, info) {
+  let res;
+  try {
+    res = await fetch(SALE_AI_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-goog-api-key": localStorage.getItem(SALE_AI_KEY) },
+      signal: AbortSignal.timeout(60000),
+      body: JSON.stringify({
+        model: SALE_AI_MODEL,
+        store: false, // やり取りをGoogle側の履歴に残さない（既定では保存される）
+        system_instruction: saleAiSystem(info),
+        input: text,
+        generation_config: { thinking_level: "low", max_output_tokens: 16000 },
+        response_format: { type: "text", mime_type: "application/json", schema: SALE_AI_SCHEMA },
+      }),
+    });
+  } catch (err) {
+    throw new Error(err.name === "TimeoutError" ? "Geminiの応答が1分以内に返りませんでした" : "Geminiに接続できませんでした");
+  }
+  const body = await res.json().catch(() => null);
+  if (!res.ok) {
+    const e = (Array.isArray(body) ? body[0] : body) || {}, msg = (e.error && e.error.message) || "";
+    if (res.status === 429) throw new Error("Geminiの無料枠の上限に達しました。時間をおくと、また使えます");
+    if (res.status === 401 || res.status === 403 || /api key/i.test(msg)) throw new Error("GeminiのAPIキーが正しくないか、使う権限がありません");
+    if (res.status >= 500) throw new Error("Geminiが混み合っています。少し待ってからやり直してください");
+    throw new Error(`Geminiがリクエストを受け付けませんでした（${res.status} ${msg}）`);
+  }
+  if (!body || body.status !== "completed") throw new Error(`解釈を完了できませんでした（${body ? body.status : "応答なし"}）`);
+  const json = (body.steps || []).filter((s) => s.type === "model_output").flatMap((s) => s.content || []).filter((c) => c.type === "text").map((c) => c.text).join("");
+  let out;
+  try { out = JSON.parse(json); } catch { throw new Error("Geminiの返事を読み取れませんでした"); }
+  if (![out.rules, out.unclear, out.notes].every(Array.isArray) || !out.rules.every((r) => r && Array.isArray(r.conditions))) throw new Error("Geminiの返事を読み取れませんでした");
+  const ok = (r) => SALE_ACTIONS.includes(r.action) && Number.isFinite(r.value) && !(r.action === "off" && (r.value < 0 || r.value > 95))
+    && !(r.action === "price" && r.value <= 0) && r.conditions.every((c) => SALE_FIELDS.includes(c.field) && SALE_OPS.includes(c.op));
+  return { rules: out.rules.filter(ok), unclear: [...out.unclear, ...out.rules.filter((r) => !ok(r)).map(saleRuleLabel)], notes: out.notes };
+}
+
+/* ---------- 実行と画面 ---------- */
+async function saleRunInstruction(text) {
+  const p = state.salePlan;
+  if (!p.proposal) { alert("先にセール提案表を読み込んでください。"); return; }
+  if (!text.trim()) { alert("指示を入力してください。"); return; }
+  const items = p.proposal.items, uniq = (f) => [...new Set(items.map((it) => it[f]))].filter(Boolean).sort((a, b) => b.length - a.length);
+  const summary = saleSalesSummary(p.sales);
+  const info = {
+    asOf: saleAsOf(p.proposal), parentType: uniq("parentType"), childType: uniq("childType"),
+    names: items.map((it) => normalizeStr(it.name).toLowerCase()), hasSales: !!summary, salesDays: summary ? summary.days : 0, hasGoods: !!p.goods, notes: [],
+  };
+  let out, by = "local", failed = "";
+  if (localStorage.getItem(SALE_AI_KEY)) {
+    p.aiBusy = true; p.instruction = text; render();
+    try { out = await saleAskGemini(text, info); by = "gemini"; }
+    catch (err) { failed = `Geminiで読み取れなかったため、標準の読み取りで処理しました：${err.message || err}`; }
+    p.aiBusy = false;
+    if (p.proposal.items !== items) { render(); return; } // 待っている間に別の提案表に替わった
+  }
+  if (!out) out = saleParseInstruction(text, info);
+  out.rules.forEach((r) => { r.id = ++p.ruleSeq; r.label = saleRuleLabel(r); });
+  p.rules.push(...out.rules);
+  p.lastRun = { text, by, failed, unclear: out.unclear, notes: out.notes };
+  p.instruction = out.rules.length ? "" : text;
+  p.filterRule = 0;
+  render();
+}
+async function saleLoadGoods(file) {
+  const p = state.salePlan;
+  try {
+    const rows = salesParseCsv(salesDecodeBytes(await file.arrayBuffer()));
+    const h = (rows[0] || []).map((x) => x.trim()), bi = h.indexOf("ブランド品番"), di = h.indexOf("登録日");
+    if (bi < 0 || di < 0) throw new Error(`${file.name}: ZOZOの商品一覧CSVではありません（ブランド品番・登録日の列が必要です）`);
+    const registered = {};
+    rows.slice(1).forEach((r) => {
+      const d = saleYmdToDate(r[di]), b = (r[bi] || "").trim();
+      if (d && b && (!registered[b] || d < registered[b])) registered[b] = d;
+    });
+    p.goods = { name: file.name, registered };
+    p.error = "";
+  } catch (err) { p.error = err.message; }
+  render();
+}
+function saleInstructionHtml(results) {
+  const p = state.salePlan, run = p.lastRun, hasKey = !!localStorage.getItem(SALE_AI_KEY);
+  const count = (id) => results.filter((r) => r.rule && r.rule.ruleId === id);
+  const rulesHtml = p.rules.map((rule) => {
+    const hits = count(rule.id), noStock = hits.filter((r) => r.item.stock <= 0).length, loss = rule.action === "exclude" ? 0 : hits.filter((r) => r.included && r.profit < 0).length;
+    return `<li class="sp-rule ${p.filterRule === rule.id ? "on" : ""}">
+      <button class="sp-rule-main" data-action="sp-rule-show" data-id="${rule.id}" title="この商品だけ表示">${escapeHtml(rule.label)}</button>
+      <b>${hits.length}品番</b>${noStock ? `<span class="hint">在庫なし ${noStock}</span>` : ""}${loss ? `<span class="sp-rule-loss">うち赤字 ${loss}</span>` : ""}
+      <button data-action="sp-rule-del" data-id="${rule.id}" aria-label="この指示を取り消す">✕</button></li>`;
+  }).join("");
+  const none = results.filter((r) => !r.rule).length, kept = results.filter((r) => r.rule && r.rule.keptNew).length;
+  const stale = p.rules.some(saleIsStaleRule);
+  return `
+    <div class="sp-ask">
+      <label for="sp-instruction" class="sp-ask-title">言葉で指示する</label>
+      <textarea id="sp-instruction" rows="3" ${p.aiBusy ? "disabled" : ""} placeholder="例）10月から一回も動いていないものは50%ぐらい、最近売れているものはセール対象外でたたきを作って">${escapeHtml(p.instruction)}</textarea>
+      <div class="actions">
+        <button class="primary" data-action="sp-ask" ${p.aiBusy ? "disabled" : ""}>${p.aiBusy ? "読み取り中…" : p.rules.length ? "指示を追加する" : "この指示で作る"}</button>
+        ${p.rules.length ? `<button data-action="sp-rule-clear">指示をすべて取り消す</button>` : ""}
+        <span class="hint">続けて「バッグは40%」「在庫20点以上はさらに10%」のように足せます。後の指示が優先です。</span>
+      </div>
+      ${run && run.failed ? `<p class="error">${escapeHtml(run.failed)}</p>` : ""}
+      ${run && run.unclear.length ? `<p class="error">読み取れず、反映していない部分：${run.unclear.map((x) => `「${escapeHtml(x)}」`).join(" ")}</p>` : ""}
+      ${rulesHtml ? `<ol class="sp-rules">${rulesHtml}</ol>
+        <p class="hint">${none ? `どの指示にも当たらない${none}品番は、アプリの提案値のままです。` : "すべての商品にいずれかの指示が当たっています。"}${kept ? `「動いていない」に当てはまる${kept}品番は、登録${SALE_NEW_DAYS}日以内の新商品なのでセール対象外にしました。` : ""}</p>` : ""}
+      ${stale && !p.goods ? `<p class="hint">登録日が分からないため、注文がまだ無い新商品も「動いていない」に入っています。ZOZOの商品一覧CSV（goods.csv）を読み込むと、登録${SALE_NEW_DAYS}日以内のものを外せます。</p>` : ""}
+      ${run && run.notes.length ? `<p class="hint">${run.notes.map(escapeHtml).join(" / ")}</p>` : ""}
+      <details><summary>読み取り方：${hasKey ? "Gemini（無料枠）" : "標準"}</summary>
+        <p class="hint">標準は、よくある言い回しをこのPCの中で読み取ります。GeminiのAPIキーを登録すると、もっと自由な文章でも読み取れます。無料枠を使い切ったときは標準に切り替わります（請求先を設定したGoogleプロジェクトのキーだと料金がかかることがあります）。送るのは指示文、商品タイプの一覧、基準日などで、価格・原価・在庫は送りません。無料枠で送った内容はGoogleの製品改善に使われます。キーはこのブラウザにだけ保存され、バックアップやドライブには入りません。</p>
+        <div class="actions">${hasKey
+          ? `<button data-action="sp-ai-key-del">APIキーを消す</button>`
+          : `<input type="password" id="sp-ai-key" autocomplete="off" placeholder="GeminiのAPIキー" aria-label="GeminiのAPIキー"><button data-action="sp-ai-key-save">登録</button>`}</div>
+      </details>
+    </div>`;
+}
+
 function salePlanCsv(results) {
   const { header } = state.salePlan.proposal;
   const entryIdx = header.indexOf("※エントリー価格（税抜）");
@@ -3056,6 +3461,7 @@ async function salePlanLoadProposal(file) {
     state.salePlan.proposal = saleParseProposal(file.name, salesDecodeBytes(await file.arrayBuffer()));
     state.salePlan.overrides = {};
     state.salePlan.included = {};
+    Object.assign(state.salePlan, { rules: [], filterRule: 0, lastRun: null });
     state.salePlan.error = "";
   } catch (err) {
     state.salePlan.error = err.message;
@@ -3094,7 +3500,12 @@ function salePriceFromOff(proper, off) { return Math.floor(proper * (1 - off / 1
 function salePlanProfitHtml(r) {
   return `<span ${r.profit < 0 ? 'style="color:var(--danger)"' : ""}>¥${saleYen(r.profit)}</span><span class="hint">（${Math.round(r.rate * 100)}%）</span>`;
 }
-function salePlanMemoText(r) { return [...r.warns, r.plan.basis, ...r.plan.notes].join(" / "); }
+function salePlanMemoText(r) { 
+  // 指示が当たった商品は、提案値の計算メモではなく当たった指示を出す
+  const why = r.rule && r.rule.label ? [`指示：${r.rule.label}`, ...(!r.overridden && r.rule.included && r.final !== r.rule.price ? ["ZOZOの上限・最低価格に合わせて調整"] : [])]
+    : r.rule && r.rule.keptNew ? ["登録したばかりの新商品のため対象外"] : r.plan.notes;
+  return [...r.warns, r.plan.basis, ...why].join(" / ");
+}
 function salePlanRowHtml(r, i) {
   const it = r.item;
   return `
@@ -3157,7 +3568,7 @@ function renderSalePlanScreen() {
   const types = p.proposal ? [...new Set(p.proposal.items.map((it) => it.parentType))] : [];
   const settingsHtml = `
     <details class="add-picker" ${p.proposal ? "" : "open"}>
-      <summary style="cursor:pointer">提案ルールの設定（粗利率・手数料・値引きの目安）</summary>
+      <summary style="cursor:pointer">指示が無い商品の提案ルール（粗利率・手数料・値引きの目安）</summary>
       <div class="actions">
         <label class="hint">ZOZO手数料 <input type="number" id="sp-fee" value="${s.fee}" style="width:70px">%</label>
         <label class="hint">最低利益率（手数料後・売価に対して） <input type="number" id="sp-minprofit" value="${s.minProfit}" style="width:70px">%</label>
@@ -3191,7 +3602,7 @@ function renderSalePlanScreen() {
     const chip = (kind, value, label, current) =>
       `<button class="sp-chip ${current === value ? "on" : ""}" data-action="sp-filter" data-kind="${kind}" data-value="${value}">${label}</button>`;
     const visible = results.map((r, i) => ({ r, i })).filter(({ r }) =>
-      (p.filterGroup === "all" || r.plan.group === p.filterGroup) && (p.filterTier === "all" || r.plan.tier === p.filterTier));
+      (p.filterGroup === "all" || r.plan.group === p.filterGroup) && (p.filterTier === "all" || r.plan.tier === p.filterTier) && (!p.filterRule || (r.rule && r.rule.ruleId === p.filterRule)));
     tableHtml = `
       <div class="summary-bar sp-summary">
         <div><span class="summary-label">エントリー対象</span><span class="summary-value" id="sp-sum-count"></span></div>
@@ -3239,7 +3650,12 @@ function renderSalePlanScreen() {
         <label class="hint">販売数の集計に使うZOZO売上CSV（任意・複数可） <input type="file" id="sp-sales-input" accept=".csv,text/csv" multiple></label>
         ${salesHtml}
       </div>
+      <div class="actions">
+        <label class="hint">新商品の判定に使うZOZO商品一覧CSV（任意・goods.csv） <input type="file" id="sp-goods-input" accept=".csv,text/csv"></label>
+        ${p.goods ? `<span class="hint">${escapeHtml(p.goods.name)}（${Object.keys(p.goods.registered).length}品番）</span>` : ""}
+      </div>
       ${p.error ? `<p class="error" style="white-space:pre-line">${escapeHtml(p.error)}</p>` : ""}
+      ${p.proposal ? saleInstructionHtml(results) : ""}
       ${settingsHtml}
       ${tableHtml}
     </div>
@@ -3632,6 +4048,28 @@ function onClick(e) {
   } else if (action === "sp-save-settings") {
     salePlanSaveSettingsFromUI();
     render();
+  } else if (action === "sp-ask") {
+    saleRunInstruction(document.getElementById("sp-instruction").value);
+  } else if (action === "sp-rule-show") {
+    const id = Number(el.dataset.id);
+    Object.assign(state.salePlan, { filterRule: state.salePlan.filterRule === id ? 0 : id, filterGroup: "all", filterTier: "all" });
+    render();
+  } else if (action === "sp-rule-del") {
+    const id = Number(el.dataset.id);
+    state.salePlan.rules = state.salePlan.rules.filter((r) => r.id !== id);
+    if (state.salePlan.filterRule === id) state.salePlan.filterRule = 0;
+    render();
+  } else if (action === "sp-rule-clear") {
+    Object.assign(state.salePlan, { rules: [], filterRule: 0, lastRun: null });
+    render();
+  } else if (action === "sp-ai-key-save") {
+    const key = document.getElementById("sp-ai-key").value.trim();
+    if (!key) { alert("APIキーを入力してください。"); return; }
+    localStorage.setItem(SALE_AI_KEY, key);
+    render();
+  } else if (action === "sp-ai-key-del") {
+    localStorage.removeItem(SALE_AI_KEY);
+    render();
   } else if (action === "sp-filter") {
     if (el.dataset.kind === "group") state.salePlan.filterGroup = el.dataset.value;
     else state.salePlan.filterTier = el.dataset.value;
@@ -3642,7 +4080,7 @@ function onClick(e) {
     const off = saleNum(document.getElementById("sp-bulk-off").value);
     if (action === "sp-bulk-apply" && !document.getElementById("sp-bulk-off").value.trim()) { alert("%OFFを入力してください。"); return; }
     results.forEach((r, i) => {
-      if ((p.filterGroup !== "all" && r.plan.group !== p.filterGroup) || (p.filterTier !== "all" && r.plan.tier !== p.filterTier)) return;
+      if ((p.filterGroup !== "all" && r.plan.group !== p.filterGroup) || (p.filterTier !== "all" && r.plan.tier !== p.filterTier) || (p.filterRule && !(r.rule && r.rule.ruleId === p.filterRule))) return;
       if (action === "sp-bulk-apply") p.overrides[i] = salePriceFromOff(r.item.proper, off);
       else delete p.overrides[i];
     });
@@ -3755,6 +4193,7 @@ function onClick(e) {
 // セール価格提案：%OFF⇔価格を入力のたびに連動させる
 document.addEventListener("input", (e) => {
   const t = e.target;
+  if (t.id === "sp-instruction") { state.salePlan.instruction = t.value; return; } // 描き直しても書きかけが消えないように
   if (!t.classList || !(t.classList.contains("sp-off") || t.classList.contains("sp-price"))) return;
   const idx = Number(t.dataset.idx);
   const item = state.salePlan.proposal && state.salePlan.proposal.items[idx];
@@ -3772,6 +4211,7 @@ document.addEventListener("change", (e) => {
     return;
   }
   if (e.target.id === "sp-proposal-input" && e.target.files[0]) { salePlanLoadProposal(e.target.files[0]); return; }
+  if (e.target.id === "sp-goods-input" && e.target.files[0]) { saleLoadGoods(e.target.files[0]); return; }
   if (e.target.id === "sp-sales-input") { salePlanAddSales([...e.target.files]); return; }
   if (e.target.classList && e.target.classList.contains("sp-include")) {
     const idx = Number(e.target.dataset.idx);
